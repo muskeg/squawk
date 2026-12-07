@@ -232,7 +232,7 @@ function aircraftIcon(item: Aircraft, selected: boolean, palette: AircraftPalett
     (item.category >= 32 && item.category <= 39) ||
     [25, 26, 28, 30].includes(item.category)
   const rotation = categoryHasHeading(item.category) ? item.heading ?? 0 : 0
-  const color = item.on_ground ? '#94a3b8' : stableColor(item.hex, palette)
+  const color = stableColor(item.hex, palette)
   const identifier = (item.callsign?.trim() || item.hex)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

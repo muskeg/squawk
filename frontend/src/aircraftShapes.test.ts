@@ -18,7 +18,15 @@ describe('aircraft shapes', () => {
   it('falls back to the generic directional chevron', () => {
     expect(normalizeAdsbCategory(undefined)).toBe('A0')
     expect(normalizeAdsbCategory(17)).toBe('A0')
-    expect(categoryAircraftShape(undefined)).toContain('M0-.88')
+    expect(categoryAircraftShape(undefined)).toContain('vector-effect="non-scaling-stroke"')
+  })
+
+  it('renders a distinct extracted silhouette for every supported category', () => {
+    const categories = [32, 33, 34, 35, 36, 37, 38, 39, 25, 26, 28, 30]
+
+    expect(new Set(categories.map((category) => categoryAircraftShape(category))).size).toBe(
+      categories.length,
+    )
   })
 
   it('rotates directional aircraft shapes but not ground vehicles or obstacles', () => {
