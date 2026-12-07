@@ -74,7 +74,7 @@ button:focus-visible, select:focus-visible, input:focus-visible {
 .leaflet-control-attribution a { color: #dbe6cc; }
 .aircraft-marker { background: transparent; border: 0; }
 .aircraft-id {
-  position: absolute; left: 27px; top: 4px; max-width: 92px; overflow: hidden;
+  position: absolute; left: 35px; top: 4px; max-width: 92px; overflow: hidden;
   padding: 2px 5px; color: #f2f6ee; background: rgba(13,17,11,.82);
   border: 1px solid rgba(237,243,230,.14); border-radius: 4px;
   font: 500 9px/1.2 "DM Mono", monospace; letter-spacing: .02em;
@@ -82,17 +82,17 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   box-shadow: 0 2px 8px rgba(4,7,2,.24);
 }
 .aircraft-symbol {
-  display: grid; place-items: center; width: 28px; height: 28px;
+  display: grid; place-items: center; width: 36px; height: 36px;
   filter: drop-shadow(0 2px 3px rgba(10,14,8,.82));
 }
 .aircraft-symbol svg {
-  width: 24px; height: 24px; fill: var(--marker-color); stroke: #10150d;
+  width: 32px; height: 32px; fill: var(--marker-color); stroke: #10150d;
   stroke-width: .8px; transform: rotate(var(--heading));
   transition: transform 200ms ease, fill 150ms ease;
 }
-.aircraft-symbol.selected { width: 34px; height: 34px; }
+.aircraft-symbol.selected { width: 42px; height: 42px; }
 .aircraft-symbol.selected svg {
-  width: 31px; height: 31px; stroke: #f8fbf4; stroke-width: 1.05px;
+  width: 39px; height: 39px; stroke: #f8fbf4; stroke-width: 1.05px;
   filter: drop-shadow(0 0 4px var(--marker-color));
 }
 .map-theme-monochrome .leaflet-tile-pane { filter: grayscale(1) contrast(1.14) brightness(.96); }

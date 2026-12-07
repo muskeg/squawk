@@ -241,8 +241,8 @@ function aircraftIcon(item: Aircraft, selected: boolean, palette: AircraftPalett
   return divIcon({
     className: 'aircraft-marker',
     html: `<span class="aircraft-symbol ${selected ? 'selected' : ''}" style="--marker-color:${color};--heading:${rotation}deg"><svg viewBox="${usesCategoryShape ? '-13.5 -11 27 22' : '0 0 24 24'}" aria-hidden="true">${usesCategoryShape ? categoryAircraftShape(item.category) : aircraftPaths[kind]}</svg></span>${showId ? `<span class="aircraft-id">${identifier}</span>` : ''}`,
-    iconSize: selected ? [34, 34] : [28, 28],
-    iconAnchor: selected ? [17, 17] : [14, 14],
+    iconSize: selected ? [42, 42] : [36, 36],
+    iconAnchor: selected ? [21, 21] : [18, 18],
   })
 }
 
@@ -1057,7 +1057,7 @@ export default function App() {
                 segment={track}
                 pathOptions={{
                   color: stableColor(selectedHex, aircraftPalette),
-                  weight: 2.4,
+                  weight: 3,
                   opacity: 0.9,
                   lineCap: 'round',
                   lineJoin: 'round',
@@ -1071,7 +1071,7 @@ export default function App() {
                 smoothFactor={0}
                 pathOptions={{
                   color: stableColor(selectedHex, aircraftPalette),
-                  weight: 1.6,
+                  weight: 2,
                   opacity: 0.42,
                   dashArray: '3 7',
                   lineCap: 'round',
@@ -1088,7 +1088,7 @@ export default function App() {
                     segment={track}
                     pathOptions={{
                       color: stableColor(item.hex, aircraftPalette),
-                      weight: 1.8,
+                      weight: 2.3,
                       opacity: 0.58,
                       lineCap: 'round',
                       lineJoin: 'round',
@@ -1106,7 +1106,7 @@ export default function App() {
                     smoothFactor={0}
                     pathOptions={{
                       color: stableColor(item.hex, aircraftPalette),
-                      weight: 1.4,
+                      weight: 1.8,
                       opacity: 0.34,
                       dashArray: '3 7',
                       lineCap: 'round',
