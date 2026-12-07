@@ -38,6 +38,7 @@ func New(tracker *adsb.Tracker, st *store.Store, config Config) http.Handler {
 	mux.HandleFunc("/api/config", s.configHandler)
 	mux.HandleFunc("/api/aircraft", s.aircraft)
 	mux.HandleFunc("/api/aircraft/", s.history)
+	mux.HandleFunc("/api/tracks", s.tracks)
 	mux.HandleFunc("/api/metadata/aircraft/", s.aircraftMetadata)
 	mux.HandleFunc("/api/metadata/callsign/", s.callsignMetadata)
 	mux.HandleFunc("/api/events", s.events)
@@ -198,6 +199,69 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"hex": hexCode, "from": from, "to": to, "points": points})
+}
+
+func (s *Server) tracks(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	hexValues := strings.Split(r.URL.Query().Get("hex"), ",")
+	hexCodes := make([]string, 0, len(hexValues))
+	seen := make(map[string]struct{}, len(hexValues))
+	for _, value := range hexValues {
+		hexCode := strings.ToUpper(strings.TrimSpace(value))
+		if hexCode == "" || strings.Contains(hexCode, "/") {
+			continue
+		}
+		if _, ok := seen[hexCode]; ok {
+			continue
+		}
+		seen[hexCode] = struct{}{}
+		hexCodes = append(hexCodes, hexCode)
+	}
+	if len(hexCodes) == 0 {
+		http.Error(w, "hex is required", http.StatusBadRequest)
+		return
+	}
+	if len(hexCodes) > 500 {
+		http.Error(w, "too many hex values", http.StatusBadRequest)
+		return
+	}
+
+	to := time.Now().UTC()
+	from := to.Add(-24 * time.Hour)
+	if value := r.URL.Query().Get("from"); value != "" {
+		parsed, err := time.Parse(time.RFC3339, value)
+		if err != nil {
+			http.Error(w, "invalid from timestamp", http.StatusBadRequest)
+			return
+		}
+		from = parsed.UTC()
+	}
+	if value := r.URL.Query().Get("to"); value != "" {
+		parsed, err := time.Parse(time.RFC3339, value)
+		if err != nil {
+			http.Error(w, "invalid to timestamp", http.StatusBadRequest)
+			return
+		}
+		to = parsed.UTC()
+	}
+	if from.After(to) {
+		http.Error(w, "from must be before to", http.StatusBadRequest)
+		return
+	}
+	limit, err := parseOptionalInt(r.URL.Query().Get("limit"), 1000, 100, 10000)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	tracks, err := s.store.Histories(hexCodes, from, to, limit)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"tracks": tracks, "from": from, "to": to})
 }
 
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {

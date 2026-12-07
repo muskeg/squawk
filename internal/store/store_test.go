@@ -96,6 +96,80 @@ func TestHistoryLimitKeepsNewestPointsInChronologicalOrder(t *testing.T) {
 	}
 }
 
+func TestQueueObservationFlushesOnClose(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	for index := 0; index < 300; index++ {
+		if err := st.QueueObservation(Observation{
+			Hex:    "ABC123",
+			SeenAt: now.Add(time.Duration(index) * time.Millisecond),
+		}); err != nil {
+			_ = st.Close()
+			t.Fatal(err)
+		}
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	points, err := reopened.History("ABC123", now.Add(-time.Second), now.Add(time.Second), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(points) != 300 {
+		t.Fatalf("flushed history length = %d, want 300", len(points))
+	}
+}
+
+func TestHistoriesKeepsLatestPointsPerAircraft(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	now := time.Now().UTC()
+	for index := 0; index < 3; index++ {
+		latitude := float64(index)
+		for _, hexCode := range []string{"ABC123", "DEF456"} {
+			if err := st.InsertObservation(Observation{
+				Hex: hexCode, Latitude: &latitude,
+				SeenAt: now.Add(time.Duration(index) * time.Second),
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	tracks, err := st.Histories(
+		[]string{"ABC123", "DEF456", "MISSING"},
+		now.Add(-time.Minute),
+		now.Add(time.Minute),
+		2,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hexCode := range []string{"ABC123", "DEF456"} {
+		track := tracks[hexCode]
+		if len(track) != 2 || *track[0].Latitude != 1 || *track[1].Latitude != 2 {
+			t.Fatalf("%s track = %#v, want newest two points in chronological order", hexCode, track)
+		}
+	}
+	if missing := tracks["MISSING"]; missing == nil || len(missing) != 0 {
+		t.Fatalf("missing track = %#v, want empty slice", missing)
+	}
+}
+
 func TestAtReturnsLatestNonStaleAircraftState(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

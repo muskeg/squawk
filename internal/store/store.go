@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -47,8 +49,15 @@ type Observation struct {
 }
 
 type Store struct {
-	db   *sql.DB
-	path string
+	db               *sql.DB
+	path             string
+	observationQueue chan Observation
+	writerStop       chan struct{}
+	writerDone       chan struct{}
+	enqueueMu        sync.RWMutex
+	closing          bool
+	closeOnce        sync.Once
+	closeErr         error
 }
 
 func Open(path string) (*Store, error) {
@@ -120,11 +129,18 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
 
-	store := &Store{db: db, path: path}
+	store := &Store{
+		db:               db,
+		path:             path,
+		observationQueue: make(chan Observation, 10_000),
+		writerStop:       make(chan struct{}),
+		writerDone:       make(chan struct{}),
+	}
 	if err := store.migrate(); err != nil {
 		db.Close()
 		return nil, err
 	}
+	go store.writeObservations()
 	return store, nil
 }
 
@@ -183,7 +199,15 @@ func (s *Store) columnExists(table, column string) (bool, error) {
 }
 
 func (s *Store) Close() error {
-	return s.db.Close()
+	s.closeOnce.Do(func() {
+		s.enqueueMu.Lock()
+		s.closing = true
+		close(s.writerStop)
+		s.enqueueMu.Unlock()
+		<-s.writerDone
+		s.closeErr = s.db.Close()
+	})
+	return s.closeErr
 }
 
 type MetadataCacheEntry struct {
@@ -234,19 +258,25 @@ func (s *Store) PutMetadataCache(provider, key string, entry MetadataCacheEntry)
 	return err
 }
 
-func (s *Store) InsertObservation(obs Observation) error {
+const insertObservationSQL = `
+	INSERT INTO observations (
+		hex, callsign, category, squawk, latitude, longitude, altitude,
+		geometric_altitude, selected_altitude_mcp, selected_altitude_fms,
+		selected_heading, target_altitude_source, qnh_hpa, speed, heading,
+		vertical_rate, nav_modes, emergency, adsb_version, nacp, nic_baro,
+		sil, gva, sda, position_source, on_ground, seen_at, raw_hex
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+type sqlExecer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func insertObservation(execer sqlExecer, obs Observation) error {
 	navModes, err := json.Marshal(obs.NavModes)
 	if err != nil {
 		return fmt.Errorf("encode navigation modes: %w", err)
 	}
-	_, err = s.db.Exec(`
-		INSERT INTO observations (
-			hex, callsign, category, squawk, latitude, longitude, altitude,
-			geometric_altitude, selected_altitude_mcp, selected_altitude_fms,
-			selected_heading, target_altitude_source, qnh_hpa, speed, heading,
-			vertical_rate, nav_modes, emergency, adsb_version, nacp, nic_baro,
-			sil, gva, sda, position_source, on_ground, seen_at, raw_hex
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err = execer.Exec(insertObservationSQL,
 		obs.Hex, nullableString(obs.Callsign), nullableInt(obs.Category), nullableString(obs.Squawk),
 		obs.Latitude, obs.Longitude, obs.Altitude, obs.GeometricAltitude,
 		obs.SelectedAltitudeMCP, obs.SelectedAltitudeFMS, obs.SelectedHeading,
@@ -257,6 +287,115 @@ func (s *Store) InsertObservation(obs Observation) error {
 		obs.SeenAt.UTC().Format(time.RFC3339Nano), nullableString(obs.RawHex),
 	)
 	return err
+}
+
+func (s *Store) InsertObservation(obs Observation) error {
+	return insertObservation(s.db, obs)
+}
+
+// QueueObservation keeps the ingestion path independent from SQLite commit
+// latency while preserving a bounded, durable-on-close write queue.
+func (s *Store) QueueObservation(obs Observation) error {
+	s.enqueueMu.RLock()
+	defer s.enqueueMu.RUnlock()
+	if s.closing {
+		return fmt.Errorf("store is closing")
+	}
+	select {
+	case s.observationQueue <- obs:
+		return nil
+	case <-s.writerStop:
+		return fmt.Errorf("store is closing")
+	}
+}
+
+func (s *Store) writeObservations() {
+	defer close(s.writerDone)
+	const (
+		maxBatchSize = 256
+		maxBatchWait = 25 * time.Millisecond
+	)
+
+	for {
+		var batch []Observation
+		select {
+		case observation := <-s.observationQueue:
+			batch = append(batch, observation)
+		case <-s.writerStop:
+			s.flushObservationQueue()
+			return
+		}
+
+		timer := time.NewTimer(maxBatchWait)
+	collect:
+		for len(batch) < maxBatchSize {
+			select {
+			case observation := <-s.observationQueue:
+				batch = append(batch, observation)
+			case <-timer.C:
+				break collect
+			case <-s.writerStop:
+				if !timer.Stop() {
+					<-timer.C
+				}
+				batch = append(batch, s.drainObservationQueue(maxBatchSize-len(batch))...)
+				s.insertObservationBatch(batch)
+				s.flushObservationQueue()
+				return
+			}
+		}
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		s.insertObservationBatch(batch)
+	}
+}
+
+func (s *Store) drainObservationQueue(limit int) []Observation {
+	observation := make([]Observation, 0, limit)
+	for len(observation) < limit {
+		select {
+		case item := <-s.observationQueue:
+			observation = append(observation, item)
+		default:
+			return observation
+		}
+	}
+	return observation
+}
+
+func (s *Store) flushObservationQueue() {
+	for {
+		batch := s.drainObservationQueue(256)
+		if len(batch) == 0 {
+			return
+		}
+		s.insertObservationBatch(batch)
+	}
+}
+
+func (s *Store) insertObservationBatch(batch []Observation) {
+	if len(batch) == 0 {
+		return
+	}
+	transaction, err := s.db.Begin()
+	if err != nil {
+		log.Printf("begin observation batch: %v", err)
+		return
+	}
+	for _, observation := range batch {
+		if err := insertObservation(transaction, observation); err != nil {
+			_ = transaction.Rollback()
+			log.Printf("persist observation for %s: %v", observation.Hex, err)
+			return
+		}
+	}
+	if err := transaction.Commit(); err != nil {
+		log.Printf("commit observation batch: %v", err)
+	}
 }
 
 func nullableString(value string) any {
@@ -404,20 +543,93 @@ func (s *Store) History(hexCode string, from, to time.Time, limit int) ([]Histor
 	return points, nil
 }
 
-func (s *Store) At(at time.Time, staleAfter time.Duration) ([]HistoryPoint, error) {
+func (s *Store) Histories(hexCodes []string, from, to time.Time, limit int) (map[string][]HistoryPoint, error) {
+	result := make(map[string][]HistoryPoint, len(hexCodes))
+	if len(hexCodes) == 0 {
+		return result, nil
+	}
+	if len(hexCodes) > 500 {
+		return nil, fmt.Errorf("too many aircraft")
+	}
+	if limit <= 0 || limit > 10000 {
+		limit = 1000
+	}
+
+	placeholders := make([]string, len(hexCodes))
+	args := make([]any, 0, len(hexCodes)+3)
+	for index, hexCode := range hexCodes {
+		placeholders[index] = "?"
+		args = append(args, hexCode)
+	}
+	args = append(args,
+		from.UTC().Format(time.RFC3339Nano),
+		to.UTC().Format(time.RFC3339Nano),
+		limit,
+	)
 	query := `
 		WITH ranked AS (
 			SELECT ` + historyColumns + `,
-				ROW_NUMBER() OVER (PARTITION BY hex ORDER BY seen_at DESC, id DESC) AS row_number
+				ROW_NUMBER() OVER (
+					PARTITION BY hex ORDER BY seen_at DESC, id DESC
+				) AS row_number
 			FROM observations
-			WHERE seen_at <= ? AND seen_at >= ?
+			WHERE hex IN (` + strings.Join(placeholders, ",") + `)
+				AND seen_at >= ? AND seen_at <= ?
 		)
 		SELECT ` + historyColumns + `
 		FROM ranked
-		WHERE row_number = 1
-		ORDER BY hex`
+		WHERE row_number <= ?
+		ORDER BY hex, seen_at DESC, row_number`
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	points, err := scanHistoryRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	for _, point := range points {
+		result[point.Hex] = append(result[point.Hex], point)
+	}
+	for hexCode := range result {
+		track := result[hexCode]
+		for left, right := 0, len(track)-1; left < right; left, right = left+1, right-1 {
+			track[left], track[right] = track[right], track[left]
+		}
+		result[hexCode] = track
+	}
+	for _, hexCode := range hexCodes {
+		if _, ok := result[hexCode]; !ok {
+			result[hexCode] = []HistoryPoint{}
+		}
+	}
+	return result, nil
+}
+
+func (s *Store) At(at time.Time, staleAfter time.Duration) ([]HistoryPoint, error) {
+	query := `
+		WITH active_hexes AS (
+			SELECT DISTINCT hex
+			FROM observations
+			WHERE seen_at <= ? AND seen_at >= ?
+		)
+		SELECT ` + qualifiedHistoryColumns("observation") + `
+		FROM observations AS observation
+		JOIN active_hexes
+			ON observation.id = (
+				SELECT latest.id
+				FROM observations AS latest
+				WHERE latest.hex = active_hexes.hex
+					AND latest.seen_at <= ?
+					AND latest.seen_at >= ?
+				ORDER BY latest.seen_at DESC, latest.id DESC
+				LIMIT 1
+			)
+		ORDER BY observation.hex`
 	rows, err := s.db.Query(
 		query,
+		at.UTC().Format(time.RFC3339Nano),
+		at.Add(-staleAfter).UTC().Format(time.RFC3339Nano),
 		at.UTC().Format(time.RFC3339Nano),
 		at.Add(-staleAfter).UTC().Format(time.RFC3339Nano),
 	)
@@ -425,6 +637,14 @@ func (s *Store) At(at time.Time, staleAfter time.Duration) ([]HistoryPoint, erro
 		return nil, err
 	}
 	return scanHistoryRows(rows)
+}
+
+func qualifiedHistoryColumns(alias string) string {
+	columns := strings.Split(strings.TrimSpace(historyColumns), ",")
+	for index := range columns {
+		columns[index] = alias + "." + strings.TrimSpace(columns[index])
+	}
+	return strings.Join(columns, ", ")
 }
 
 func (s *Store) Bounds() (time.Time, time.Time, error) {

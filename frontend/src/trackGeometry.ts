@@ -111,7 +111,7 @@ export function smoothTrackSegment(points: TrackCoordinate[], headings: Array<nu
       following[0] - tangents[index + 1][0] * controlLength,
       following[1] - tangents[index + 1][1] * controlLength,
     ]
-    const steps = Math.min(40, Math.max(4, Math.ceil(kilometers / 0.15)))
+    const steps = Math.min(24, Math.max(2, Math.ceil(kilometers / 0.15)))
 
     for (let step = 1; step <= steps; step++) {
       const amount = step / steps

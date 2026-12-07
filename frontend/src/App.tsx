@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
@@ -29,6 +29,8 @@ const HOUR_MS = 60 * 60 * 1000
 const MIN_TIMELINE_WINDOW_MS = 60_000
 const TIMELINE_CURSOR_RATIO = 0.88
 const LIVE_SNAP_MS = 1500
+const HISTORY_QUERY_BUCKET_MS = 5 * 60_000
+const PLAYBACK_RENDER_INTERVAL_MS = 120
 const TIMELINE_RANGE_MINUTES = [15, 30, 60, 180, 360, 720, 1440]
 const TIMELINE_INTERVALS = [
   1_000,
@@ -241,6 +243,59 @@ function aircraftIcon(item: Aircraft, selected: boolean, palette: AircraftPalett
   })
 }
 
+type AircraftMarkerProps = {
+  item: Aircraft & { latitude: number; longitude: number }
+  palette: AircraftPalette
+  selected: boolean
+  showId: boolean
+  onSelect: (hex: string) => void
+}
+
+const AircraftMarker = memo(function AircraftMarker({
+  item,
+  palette,
+  selected,
+  showId,
+  onSelect,
+}: AircraftMarkerProps) {
+  const icon = useMemo(
+    () => aircraftIcon(item, selected, palette, showId),
+    [item, palette, selected, showId],
+  )
+  const eventHandlers = useMemo(
+    () => ({ click: () => onSelect(item.hex) }),
+    [item.hex, onSelect],
+  )
+
+  return (
+    <Marker
+      position={[item.latitude, item.longitude]}
+      icon={icon}
+      title={item.callsign?.trim() || item.hex}
+      eventHandlers={eventHandlers}
+    >
+      <Tooltip>
+        <strong>{item.callsign?.trim() || item.hex}</strong>
+        <br />
+        {item.altitude !== undefined ? `${number(item.altitude)} ft` : 'Altitude --'}
+      </Tooltip>
+    </Marker>
+  )
+}, (previous, next) =>
+  previous.item.hex === next.item.hex &&
+  previous.item.latitude === next.item.latitude &&
+  previous.item.longitude === next.item.longitude &&
+  previous.item.heading === next.item.heading &&
+  previous.item.category === next.item.category &&
+  previous.item.callsign === next.item.callsign &&
+  previous.item.altitude === next.item.altitude &&
+  previous.item.on_ground === next.item.on_ground &&
+  previous.palette === next.palette &&
+  previous.selected === next.selected &&
+  previous.showId === next.showId &&
+  previous.onSelect === next.onSelect,
+)
+
 export default function App() {
   const [liveAircraft, setLiveAircraft] = useState<Aircraft[]>([])
   const [historicalAircraft, setHistoricalAircraft] = useState<Aircraft[]>([])
@@ -296,9 +351,18 @@ export default function App() {
   const mapRef = useRef<LeafletMap | null>(null)
   const timelineRulerRef = useRef<HTMLDivElement | null>(null)
   const timelineAtRef = useRef(timelineAt)
+  const isLiveRef = useRef(isLive)
+  const isPlayingRef = useRef(isPlaying)
+  const latestLiveRef = useRef<{
+    aircraft: Aircraft[]
+    feed?: FeedStatus
+  }>({ aircraft: [] })
   const timelinePointersRef = useRef(new Map<number, TimelinePointer>())
   const timelineGestureRef = useRef<TimelineGesture>()
   const timelineFlickFrameRef = useRef(0)
+  isLiveRef.current = isLive
+  isPlayingRef.current = isPlaying
+  const selectAircraft = useCallback((hex: string) => setSelectedHex(hex), [])
 
   useEffect(() => {
     localStorage.setItem('squawk.mapTheme', mapTheme)
@@ -340,8 +404,11 @@ export default function App() {
       try {
         const payload = await fetchJSON<{ aircraft?: Aircraft[]; feed?: FeedStatus }>('/api/aircraft')
         if (!disposed) {
-          setLiveAircraft(payload.aircraft ?? [])
-          setFeed(payload.feed)
+          latestLiveRef.current = { aircraft: payload.aircraft ?? [], feed: payload.feed }
+          if (isLiveRef.current) {
+            setLiveAircraft(latestLiveRef.current.aircraft)
+            setFeed(latestLiveRef.current.feed)
+          }
           setConnected(true)
           setApiError('')
         }
@@ -359,8 +426,11 @@ export default function App() {
     events.onmessage = (event) => {
       try {
         const payload = JSON.parse(event.data) as { aircraft?: Aircraft[]; feed?: FeedStatus }
-        setLiveAircraft(payload.aircraft ?? [])
-        setFeed(payload.feed)
+        latestLiveRef.current = { aircraft: payload.aircraft ?? [], feed: payload.feed }
+        if (isLiveRef.current) {
+          setLiveAircraft(latestLiveRef.current.aircraft)
+          setFeed(latestLiveRef.current.feed)
+        }
         setApiError('')
       } catch (error) {
         setApiError(`Invalid live update: ${(error as Error).message}`)
@@ -400,7 +470,9 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    const interval = window.setInterval(() => setTimelineNow(Date.now()), 1000)
+    const interval = window.setInterval(() => {
+      if (isLiveRef.current || isPlayingRef.current) setTimelineNow(Date.now())
+    }, 1000)
     return () => window.clearInterval(interval)
   }, [])
 
@@ -425,8 +497,15 @@ export default function App() {
       ? minutes
       : closest,
   )
-  const historyQueryEnd = Math.floor(Math.min(timelineNow, timelineEnd) / 10_000) * 10_000
-  const historyQueryStart = Math.max(availableStart, timelineStart)
+  const historyQueryEnd = Math.min(
+    timelineNow,
+    Math.ceil(Math.min(timelineNow, timelineEnd) / HISTORY_QUERY_BUCKET_MS) *
+      HISTORY_QUERY_BUCKET_MS,
+  )
+  const historyQueryStart = Math.max(
+    availableStart,
+    Math.floor(timelineStart / HISTORY_QUERY_BUCKET_MS) * HISTORY_QUERY_BUCKET_MS,
+  )
   timelineAtRef.current = timelineAt
 
   useEffect(() => {
@@ -441,12 +520,14 @@ export default function App() {
     let stopped = false
     let busy = false
     let lastQueried = -1
+    let hasLoaded = false
     const sample = async () => {
       const at = timelineAtRef.current
       if (busy || at === lastQueried) return
       busy = true
       lastQueried = at
-      setHistoricalLoading(true)
+      const initialLoad = !hasLoaded
+      if (initialLoad) setHistoricalLoading(true)
       try {
         const payload = await fetchJSON<{ aircraft?: Aircraft[] }>(
           `/api/aircraft?at=${encodeURIComponent(new Date(at).toISOString())}`,
@@ -456,7 +537,10 @@ export default function App() {
         if (!stopped) setApiError(`Historical query failed: ${(error as Error).message}`)
       } finally {
         busy = false
-        if (!stopped) setHistoricalLoading(false)
+        if (!stopped && initialLoad) {
+          hasLoaded = true
+          setHistoricalLoading(false)
+        }
       }
     }
     void sample()
@@ -471,15 +555,22 @@ export default function App() {
     if (!isPlaying || isLive) return
     let animationFrame = 0
     let previous = performance.now()
+    let lastRender = previous
     const tick = (now: number) => {
       const elapsed = Math.min(now - previous, 100)
       previous = now
       const next = Math.min(timelineNow, timelineAtRef.current + elapsed * playbackSpeed)
       timelineAtRef.current = next
-      setTimelineAt(next)
-      setCustomRangeStart(next - timelineWindow * TIMELINE_CURSOR_RATIO)
-      setCustomRangeEnd(next + timelineWindow * (1 - TIMELINE_CURSOR_RATIO))
-      if (next >= timelineNow) setIsPlaying(false)
+      if (now - lastRender >= PLAYBACK_RENDER_INTERVAL_MS || next >= timelineNow) {
+        lastRender = now
+        setTimelineAt(next)
+        setCustomRangeStart(next - timelineWindow * TIMELINE_CURSOR_RATIO)
+        setCustomRangeEnd(next + timelineWindow * (1 - TIMELINE_CURSOR_RATIO))
+      }
+      if (next >= timelineNow) {
+        setIsPlaying(false)
+        return
+      }
       animationFrame = requestAnimationFrame(tick)
     }
     animationFrame = requestAnimationFrame(tick)
@@ -566,9 +657,10 @@ export default function App() {
   const positioned = useMemo(() => aircraft.filter(hasPosition), [aircraft])
   const positionedIds = positioned.map((item) => item.hex).sort().join(',')
   const displayTime = isLive ? timelineNow : timelineAt
+  const trackDisplayTime = isLive ? Number.POSITIVE_INFINITY : displayTime
   const selectedTrackSegments = useMemo(
-    () => buildTrackSegments(history, displayTime, isLive),
-    [displayTime, history, isLive],
+    () => buildTrackSegments(history, trackDisplayTime, isLive),
+    [history, isLive, trackDisplayTime],
   )
   const mapZoom = Math.max(
     3,
@@ -814,15 +906,13 @@ export default function App() {
     }
     const controller = new AbortController()
     const ids = positionedIds.split(',').filter(Boolean)
-    Promise.all(ids.map(async (hex) => {
-      const payload = await fetchJSON<{ points?: HistoryPoint[] }>(
-        `/api/aircraft/${hex}?from=${encodeURIComponent(new Date(historyQueryStart).toISOString())}` +
-        `&to=${encodeURIComponent(new Date(historyQueryEnd).toISOString())}&limit=2500`,
-        controller.signal,
-      )
-      return [hex, payload.points ?? []] as const
-    }))
-      .then((entries) => setAllPaths(Object.fromEntries(entries)))
+    fetchJSON<{ tracks?: Record<string, HistoryPoint[]> }>(
+      `/api/tracks?hex=${encodeURIComponent(ids.join(','))}` +
+      `&from=${encodeURIComponent(new Date(historyQueryStart).toISOString())}` +
+      `&to=${encodeURIComponent(new Date(historyQueryEnd).toISOString())}&limit=2500`,
+      controller.signal,
+    )
+      .then((payload) => setAllPaths(payload.tracks ?? {}))
       .catch((error: Error) => {
         if (error.name !== 'AbortError') setApiError(`Flight paths unavailable: ${error.message}`)
       })
@@ -834,10 +924,10 @@ export default function App() {
     if (!showAllPaths) return result
     for (const id of positionedIds.split(',').filter(Boolean)) {
       if (id === selectedHex) continue
-      result[id] = buildTrackSegments(allPaths[id] ?? [], displayTime, isLive)
+      result[id] = buildTrackSegments(allPaths[id] ?? [], trackDisplayTime, isLive)
     }
     return result
-  }, [allPaths, displayTime, isLive, positionedIds, selectedHex, showAllPaths])
+  }, [allPaths, isLive, positionedIds, selectedHex, showAllPaths, trackDisplayTime])
 
   const trackBridges = (segments: TrackCoordinate[][]) =>
     segments.slice(1).map((segment, index) => [
@@ -862,6 +952,8 @@ export default function App() {
     cancelAnimationFrame(timelineFlickFrameRef.current)
     setCustomRangeStart(undefined)
     setCustomRangeEnd(undefined)
+    setLiveAircraft(latestLiveRef.current.aircraft)
+    setFeed(latestLiveRef.current.feed)
     setIsLive(true)
   }
 
@@ -921,6 +1013,7 @@ export default function App() {
             minZoom={3}
             maxZoom={18}
             scrollWheelZoom
+            preferCanvas
             className={`map map-theme-${mapTheme}`}
           >
             <TileLayer
@@ -946,19 +1039,14 @@ export default function App() {
               pathOptions={{ color: '#38bdf8', fillOpacity: 0.03, weight: 1, dashArray: '6 6' }}
             />
             {positioned.map((item) => (
-              <Marker
+              <AircraftMarker
                 key={item.hex}
-                position={[item.latitude, item.longitude]}
-                icon={aircraftIcon(item, selectedHex === item.hex, aircraftPalette, showAircraftIds)}
-                title={item.callsign?.trim() || item.hex}
-                eventHandlers={{ click: () => setSelectedHex(item.hex) }}
-              >
-                <Tooltip>
-                  <strong>{item.callsign?.trim() || item.hex}</strong>
-                  <br />
-                  {item.altitude !== undefined ? `${number(item.altitude)} ft` : 'Altitude --'}
-                </Tooltip>
-              </Marker>
+                item={item}
+                selected={selectedHex === item.hex}
+                palette={aircraftPalette}
+                showId={showAircraftIds}
+                onSelect={selectAircraft}
+              />
             ))}
             {selectedHex && selectedTrackSegments.map((track, index) => (
               <Polyline

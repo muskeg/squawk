@@ -268,7 +268,7 @@ func (t *Tracker) Process(msg []byte, st *store.Store) {
 
 	raw := hex.EncodeToString(msg)
 	if st != nil && shouldStore {
-		if err := st.InsertObservation(store.Observation{
+		if err := st.QueueObservation(store.Observation{
 			Hex: snapshot.Hex, Callsign: snapshot.Callsign, Category: snapshot.Category,
 			Squawk: snapshot.Squawk, Latitude: snapshot.Latitude, Longitude: snapshot.Longitude,
 			Altitude: snapshot.Altitude, GeometricAltitude: snapshot.GeometricAltitude,
