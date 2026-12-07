@@ -1,0 +1,67 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/muskeg/squawk/internal/adsb"
+	"github.com/muskeg/squawk/internal/store"
+)
+
+func TestAircraftAtTimestampUsesStoredSnapshot(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	at := time.Now().UTC().Add(-time.Hour)
+	latitude, longitude := 45.5, -73.6
+	if err := st.InsertObservation(store.Observation{
+		Hex: "ABC123", Latitude: &latitude, Longitude: &longitude, SeenAt: at,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	handler := New(adsb.NewTracker(), st, Config{
+		StaleAfter: 2 * time.Minute,
+	})
+
+	request := httptest.NewRequest(http.MethodGet,
+		"/api/aircraft?at="+at.Add(time.Minute).Format(time.RFC3339), nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var payload struct {
+		Historical bool                 `json:"historical"`
+		Aircraft   []store.HistoryPoint `json:"aircraft"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if !payload.Historical || len(payload.Aircraft) != 1 || payload.Aircraft[0].Hex != "ABC123" {
+		t.Fatalf("payload = %#v", payload)
+	}
+}
+
+func TestHistoryRejectsInvalidRange(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	handler := New(adsb.NewTracker(), st, Config{})
+
+	request := httptest.NewRequest(http.MethodGet,
+		"/api/aircraft/ABC123?from=2026-01-02T00:00:00Z&to=2026-01-01T00:00:00Z", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", response.Code)
+	}
+}

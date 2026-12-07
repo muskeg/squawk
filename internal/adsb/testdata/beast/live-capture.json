@@ -1,0 +1,36 @@
+{
+  "raw_capture": "live-capture.bin",
+  "raw_bytes": 11560,
+  "parsed_frames": 615,
+  "mode_s_long_frames": 250,
+  "valid_crc_long_frames": 232,
+  "mode_s_df_distribution": {
+    "16": 4,
+    "17": 232,
+    "20": 14
+  },
+  "adsb_type_code_distribution": {
+    "4": 8,
+    "11": 83,
+    "19": 82,
+    "28": 7,
+    "29": 35,
+    "31": 17
+  },
+  "unique_valid_adsb_icao_addresses": 1,
+  "valid_adsb_icao_addresses": [
+    "C0618C"
+  ],
+  "representative_valid_frame_by_type_code": {
+    "4": "8DC0618C2340F171C70820FC4CB9",
+    "11": "8DC0618C580F025844CF034C0CA3",
+    "19": "8DC0618C99A07C17B07C84E8CBDE",
+    "28": "8DC0618CE1000F00000000F3DE1D",
+    "29": "8DC0618CEA178888015F88F3FB7F",
+    "31": "8DC0618CF8230002004AB8E09CD0"
+  },
+  "notes": [
+    "The raw file preserves the original Beast byte stream, including 0x1a escaping.",
+    "Type codes and ICAO values are extracted only from CRC-valid DF17/DF18 long messages."
+  ]
+}

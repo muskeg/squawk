@@ -1,0 +1,13 @@
+services:
+  squawk:
+    build: .
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    volumes:
+      - squawk-data:/data
+    restart: unless-stopped
+
+volumes:
+  squawk-data:

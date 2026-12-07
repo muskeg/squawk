@@ -1,0 +1,54 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: squawk
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: squawk
+  template:
+    metadata:
+      labels:
+        app: squawk
+    spec:
+      containers:
+        - name: squawk
+          image: ghcr.io/muskeg/squawk:latest
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: BEAST_HOST
+              value: rajio.home.muskegg.com
+            - name: BEAST_PORT
+              value: "30005"
+            - name: HTTP_PORT
+              value: "8081"
+            - name: DATA_DIR
+              value: /data
+            - name: MAX_DATABASE_GB
+              value: "10"
+            - name: STALE_AFTER_SECONDS
+              value: "120"
+            - name: RECEIVER_LAT
+              value: "45.5017"
+            - name: RECEIVER_LON
+              value: "-73.5673"
+            - name: MAX_RANGE_KM
+              value: "800"
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: squawk-data

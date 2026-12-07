@@ -1,0 +1,88 @@
+# Squawk
+
+Squawk turns a dump1090-compatible ADS-B feed into a live aircraft map, with a timeline for exploring recorded flights. It runs as a small Go service with a React map, and keeps its history in SQLite.
+
+![Live aircraft map with flight trails and aircraft details](docs/screenshots/live-map.png)
+
+Select an aircraft to see its track and broadcast details. The timeline lets you scrub or play back retained history; optional registry and route details come from [adsbdb](https://www.adsbdb.com/). Map styles, aircraft colors, and history settings are available in the app.
+
+<img src="docs/screenshots/aircraft-details.png" alt="Aircraft details, including route and broadcast data" width="280">
+
+## Run Squawk
+
+You’ll need Docker Compose and access to a dump1090-compatible Beast TCP feed.
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+Set `BEAST_HOST` and `BEAST_PORT` in `.env` to your receiver, then open <http://localhost:8080>.
+
+## Settings
+
+Defaults live in [`.env.example`](.env.example). These are the settings most installations need:
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `BEAST_HOST` / `BEAST_PORT` | Beast feed address | `readasb.local:30005` |
+| `HTTP_PORT` | API port inside the container | `8081` |
+| `DATA_DIR` | Directory for persistent data | `/data` |
+| `DATABASE_PATH` | Optional database file path | `$DATA_DIR/squawk.db` |
+| `MAX_DATABASE_GB` | History size limit; oldest observations are pruned at the limit | `10` |
+| `STALE_AFTER_SECONDS` | How long an aircraft stays in the live view without updates | `120` |
+| `RECEIVER_LAT` / `RECEIVER_LON` | Initial map center | `45.5017`, `-73.5673` |
+| `MAX_RANGE_KM` | Range circle and initial map scale | `800` |
+| `ADSBDB_BASE_URL` | Metadata API endpoint | `https://api.adsbdb.com` |
+| `ADSBDB_CACHE_TTL_HOURS` | Cache lifetime for known aircraft | `720` |
+| `ADSBDB_NEGATIVE_CACHE_TTL_HOURS` | Cache lifetime for unknown aircraft | `24` |
+| `ADSBDB_ROUTE_CACHE_TTL_HOURS` | Cache lifetime for routes | `6` |
+
+## Under the hood
+
+```mermaid
+flowchart LR
+    R[1090 MHz receiver<br/>Beast TCP feed] --> I[Go ingestion<br/>framing + Mode-S decode]
+    I --> T[In-memory aircraft tracker]
+    I -->|one-second snapshots| D[(SQLite)]
+    T --> A[HTTP JSON + SSE API]
+    D --> A
+    M[adsbdb API] -. cached registry + route .-> D
+    A --> F[React + Leaflet UI]
+```
+
+The backend decodes the feed and combines messages for each ICAO address. It saves periodic snapshots to SQLite and prunes the oldest history when the configured size limit is reached. Metadata lookups are cached too, so previously fetched details can still be shown if adsbdb is unavailable.
+
+ADS-B only includes fields an aircraft transmits; it does not reveal full cockpit or flight-management settings. Squawk marks unavailable data rather than filling it in.
+
+## Develop locally
+
+Run the backend:
+
+```bash
+go run ./cmd/squawk-server
+```
+
+In another terminal, start the frontend:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+The Vite app is at <http://localhost:5173> and proxies API requests to `http://localhost:8081`.
+
+Run the checks:
+
+```bash
+go test ./...
+go vet ./...
+npm --prefix frontend test
+npm --prefix frontend run build
+```
+
+## Deploy
+
+- Docker Compose builds the app and stores its database in the `squawk-data` volume.
+- Kubernetes examples are in [`deploy/kubernetes/`](deploy/kubernetes/). They use a persistent volume claim and expect the image `ghcr.io/muskeg/squawk:latest`.
