@@ -1,4 +1,10 @@
 export type TrackCoordinate = [number, number]
+export type ProjectedPoint = [number, number]
+export type TrackSegment = {
+  coordinates: TrackCoordinate[]
+  headings: Array<number | undefined>
+  timestamps: number[]
+}
 
 type TrackPoint = {
   latitude?: number
@@ -22,104 +28,213 @@ export function distanceKm(a: TrackCoordinate, b: TrackCoordinate) {
   return EARTH_RADIUS_KM * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine))
 }
 
-type ProjectedPoint = [number, number]
-
 function squaredDistance(a: ProjectedPoint, b: ProjectedPoint) {
   return (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2
 }
 
-function normalize(vector: ProjectedPoint): ProjectedPoint {
-  const length = Math.hypot(vector[0], vector[1])
-  if (length === 0) return [0, 0]
-  return [vector[0] / length, vector[1] / length]
-}
-
-function headingVector(heading: number): ProjectedPoint {
-  const radians = heading * RADIANS
-  return [Math.sin(radians), Math.cos(radians)]
-}
-
-function cubicBezier(
-  start: ProjectedPoint,
-  control1: ProjectedPoint,
-  control2: ProjectedPoint,
-  end: ProjectedPoint,
-  amount: number,
-): ProjectedPoint {
-  const inverse = 1 - amount
+function lerp(a: ProjectedPoint, b: ProjectedPoint, amount: number): ProjectedPoint {
   return [
-    inverse ** 3 * start[0] +
-      3 * inverse ** 2 * amount * control1[0] +
-      3 * inverse * amount ** 2 * control2[0] +
-      amount ** 3 * end[0],
-    inverse ** 3 * start[1] +
-      3 * inverse ** 2 * amount * control1[1] +
-      3 * inverse * amount ** 2 * control2[1] +
-      amount ** 3 * end[1],
+    a[0] + (b[0] - a[0]) * amount,
+    a[1] + (b[1] - a[1]) * amount,
   ]
 }
 
-function unwrapLongitude(longitude: number, origin: number) {
-  return longitude + Math.round((origin - longitude) / 360) * 360
+function catmullRom(
+  p0: ProjectedPoint,
+  p1: ProjectedPoint,
+  p2: ProjectedPoint,
+  p3: ProjectedPoint,
+  amount: number,
+): ProjectedPoint {
+  const t01 = Math.max(0.000001, Math.sqrt(Math.hypot(p1[0] - p0[0], p1[1] - p0[1])))
+  const t12 = Math.sqrt(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]))
+  const t23 = Math.max(0.000001, Math.sqrt(Math.hypot(p3[0] - p2[0], p3[1] - p2[1])))
+  if (t12 === 0) return lerp(p1, p2, amount)
+
+  const t1 = t01
+  const t2 = t1 + t12
+  const t3 = t2 + t23
+  const amountTime = t1 + amount * t12
+  const a1 = lerp(p0, p1, (amountTime - 0) / t1)
+  const a2 = lerp(p1, p2, (amountTime - t1) / t12)
+  const a3 = lerp(p2, p3, (amountTime - t2) / t23)
+  const b1 = lerp(a1, a2, amountTime / t2)
+  const b2 = lerp(a2, a3, (amountTime - t1) / (t3 - t1))
+  return lerp(b1, b2, (amountTime - t1) / t12)
 }
 
-export function smoothTrackSegment(points: TrackCoordinate[], headings: Array<number | undefined> = []) {
-  const compact = points.filter((point, index) =>
-    index === 0 || point[0] !== points[index - 1][0] || point[1] !== points[index - 1][1],
-  )
-  if (compact.length < 3) return compact
+function headingDelta(a: number, b: number) {
+  return Math.abs(((b - a + 540) % 360) - 180)
+}
 
-  const originLongitude = compact[0][1]
-  const longitudeScale = Math.max(0.01, Math.cos(compact[0][0] * RADIANS))
-  const projected = compact.map(([latitude, longitude]): ProjectedPoint => [
-    (unwrapLongitude(longitude, originLongitude) - originLongitude) * longitudeScale,
-    latitude - compact[0][0],
-  ])
-  const compactHeadings = points.reduce<Array<number | undefined>>((result, point, index) => {
-    if (index === 0 || point[0] !== points[index - 1][0] || point[1] !== points[index - 1][1]) {
-      result.push(headings[index])
+function hermite(
+  start: ProjectedPoint,
+  end: ProjectedPoint,
+  startHeading: number,
+  endHeading: number,
+  amount: number,
+): ProjectedPoint {
+  const distance = Math.hypot(end[0] - start[0], end[1] - start[1])
+  const tangentScale = distance * 0.35
+  const startRadians = startHeading * RADIANS
+  const endRadians = endHeading * RADIANS
+  const startTangent: ProjectedPoint = [
+    Math.sin(startRadians) * tangentScale,
+    -Math.cos(startRadians) * tangentScale,
+  ]
+  const endTangent: ProjectedPoint = [
+    Math.sin(endRadians) * tangentScale,
+    -Math.cos(endRadians) * tangentScale,
+  ]
+  const amount2 = amount ** 2
+  const amount3 = amount ** 3
+  return [
+    (2 * amount3 - 3 * amount2 + 1) * start[0] +
+      (amount3 - 2 * amount2 + amount) * startTangent[0] +
+      (-2 * amount3 + 3 * amount2) * end[0] +
+      (amount3 - amount2) * endTangent[0],
+    (2 * amount3 - 3 * amount2 + 1) * start[1] +
+      (amount3 - 2 * amount2 + amount) * startTangent[1] +
+      (-2 * amount3 + 3 * amount2) * end[1] +
+      (amount3 - amount2) * endTangent[1],
+  ]
+}
+
+function compactProjectedPoints(
+  points: ProjectedPoint[],
+  headings: Array<number | undefined>,
+  timestamps: number[],
+) {
+  return points.reduce<{
+    points: ProjectedPoint[]
+    headings: Array<number | undefined>
+    timestamps: number[]
+  }>((result, point, index) => {
+    const previous = result.points[result.points.length - 1]
+    if (previous && squaredDistance(previous, point) === 0) {
+      result.headings[result.headings.length - 1] = headings[index]
+      result.timestamps[result.timestamps.length - 1] = timestamps[index]
+      return result
     }
+    result.points.push(point)
+    result.headings.push(headings[index])
+    result.timestamps.push(timestamps[index])
     return result
-  }, [])
-  const tangents = projected.map((point, index): ProjectedPoint => {
-    const heading = compactHeadings[index]
-    if (heading !== undefined && Number.isFinite(heading)) return headingVector(heading)
+  }, { points: [], headings: [], timestamps: [] })
+}
 
-    const previous = projected[index - 1]
-    const following = projected[index + 1]
-    if (!previous && following) return normalize([following[0] - point[0], following[1] - point[1]])
-    if (previous && !following) return normalize([point[0] - previous[0], point[1] - previous[1]])
-    if (previous && following) {
-      const incoming = normalize([point[0] - previous[0], point[1] - previous[1]])
-      const outgoing = normalize([following[0] - point[0], following[1] - point[1]])
-      return normalize([incoming[0] + outgoing[0], incoming[1] + outgoing[1]])
+function simplifyStraightJitter(points: ProjectedPoint[], tolerance = 2) {
+  if (points.length < 3) return points
+  const toleranceSquared = tolerance ** 2
+  const turnThreshold = 8 * RADIANS
+  const protectedIndexes = new Set([0, points.length - 1])
+
+  for (let index = 1; index < points.length - 1; index++) {
+    const previous = points[index - 1]
+    const point = points[index]
+    const following = points[index + 1]
+    const incomingLength = Math.hypot(point[0] - previous[0], point[1] - previous[1])
+    const outgoingLength = Math.hypot(following[0] - point[0], following[1] - point[1])
+    if (incomingLength === 0 || outgoingLength === 0) {
+      protectedIndexes.add(index)
+      continue
     }
-    return [0, 0]
-  })
-  const curve: TrackCoordinate[] = [compact[0]]
+    const cosine =
+      ((point[0] - previous[0]) * (following[0] - point[0]) +
+        (point[1] - previous[1]) * (following[1] - point[1])) /
+      (incomingLength * outgoingLength)
+    if (Math.acos(Math.max(-1, Math.min(1, cosine))) > turnThreshold) {
+      protectedIndexes.add(index)
+    }
+  }
 
-  for (let index = 0; index < projected.length - 1; index++) {
-    const current = projected[index]
-    const following = projected[index + 1]
-    const kilometers = distanceKm(compact[index], compact[index + 1])
-    const controlLength = Math.sqrt(squaredDistance(current, following)) / 3
-    const control1: ProjectedPoint = [
-      current[0] + tangents[index][0] * controlLength,
-      current[1] + tangents[index][1] * controlLength,
-    ]
-    const control2: ProjectedPoint = [
-      following[0] - tangents[index + 1][0] * controlLength,
-      following[1] - tangents[index + 1][1] * controlLength,
-    ]
-    const steps = Math.min(24, Math.max(2, Math.ceil(kilometers / 0.15)))
+  const keep = new Set(protectedIndexes)
+  const rdp = (startIndex: number, endIndex: number) => {
+    let maximumDistanceSquared = 0
+    let maximumIndex = -1
+    const start = points[startIndex]
+    const end = points[endIndex]
+    const segmentX = end[0] - start[0]
+    const segmentY = end[1] - start[1]
+    const segmentLengthSquared = segmentX ** 2 + segmentY ** 2
 
-    for (let step = 1; step <= steps; step++) {
-      const amount = step / steps
-      const point = cubicBezier(current, control1, control2, following, amount)
-      curve.push([
-        Math.max(-90, Math.min(90, compact[0][0] + point[1])),
-        originLongitude + point[0] / longitudeScale,
-      ])
+    for (let index = startIndex + 1; index < endIndex; index++) {
+      const point = points[index]
+      const distanceSquared = segmentLengthSquared === 0
+        ? squaredDistance(point, start)
+        : ((segmentX * (point[1] - start[1]) -
+            segmentY * (point[0] - start[0])) ** 2) / segmentLengthSquared
+      if (distanceSquared > maximumDistanceSquared) {
+        maximumDistanceSquared = distanceSquared
+        maximumIndex = index
+      }
+    }
+
+    if (maximumIndex !== -1 && maximumDistanceSquared > toleranceSquared) {
+      keep.add(maximumIndex)
+      rdp(startIndex, maximumIndex)
+      rdp(maximumIndex, endIndex)
+    }
+  }
+
+  const boundaries = Array.from(protectedIndexes).sort((a, b) => a - b)
+  for (let index = 0; index < boundaries.length - 1; index++) {
+    rdp(boundaries[index], boundaries[index + 1])
+  }
+  return points.filter((_, index) => keep.has(index))
+}
+
+export function smoothProjectedTrack(
+  points: ProjectedPoint[],
+  headings: Array<number | undefined> = [],
+  timestamps: number[] = [],
+  subdivisions = 10,
+) {
+  const compact = compactProjectedPoints(points, headings, timestamps)
+  if (compact.points.length < 3) return compact.points
+  const filteredPoints = simplifyStraightJitter(compact.points)
+  const retainedIndexes = new Map(filteredPoints.map((point) => [
+    `${point[0]},${point[1]}`,
+    compact.points.indexOf(point),
+  ]))
+  const projectedHeadings = filteredPoints.map((point) =>
+    compact.headings[retainedIndexes.get(`${point[0]},${point[1]}`) ?? -1],
+  )
+  const projectedTimestamps = filteredPoints.map((point) =>
+    compact.timestamps[retainedIndexes.get(`${point[0]},${point[1]}`) ?? -1],
+  )
+  const curve: ProjectedPoint[] = [filteredPoints[0]]
+
+  for (let index = 0; index < filteredPoints.length - 1; index++) {
+    const current = filteredPoints[index]
+    const following = filteredPoints[index + 1]
+    const currentHeading = projectedHeadings[index]
+    const followingHeading = projectedHeadings[index + 1]
+    const elapsed = (projectedTimestamps[index + 1] - projectedTimestamps[index]) / 1000
+    const useHermite =
+      Number.isFinite(currentHeading) &&
+      Number.isFinite(followingHeading) &&
+      (elapsed > 3 || headingDelta(currentHeading as number, followingHeading as number) > 30)
+
+    for (let step = 1; step <= subdivisions; step++) {
+      const amount = step / subdivisions
+      if (useHermite) {
+        curve.push(hermite(
+          current,
+          following,
+          currentHeading as number,
+          followingHeading as number,
+          amount,
+        ))
+      } else {
+        curve.push(catmullRom(
+          filteredPoints[index - 1] ?? current,
+          current,
+          following,
+          filteredPoints[index + 2] ?? following,
+          amount,
+        ))
+      }
     }
   }
 
@@ -145,15 +260,16 @@ export function buildTrackSegments(
       Number.isFinite(point.timestamp) && (isLive || point.timestamp <= displayTime),
     )
     .sort((left, right) => left.timestamp - right.timestamp)
-  const segments: TrackCoordinate[][] = []
-  let segment: Array<{ point: TrackCoordinate; heading?: number; time: number }> = []
+  const segments: TrackSegment[] = []
+  let segment: Array<{ point: TrackCoordinate; heading?: number; timestamp: number }> = []
 
   const finishSegment = () => {
     if (segment.length > 1) {
-      segments.push(smoothTrackSegment(
-        segment.map((entry) => entry.point),
-        segment.map((entry) => entry.heading),
-      ))
+      segments.push({
+        coordinates: segment.map((entry) => entry.point),
+        headings: segment.map((entry) => entry.heading),
+        timestamps: segment.map((entry) => entry.timestamp),
+      })
     }
     segment = []
   }
@@ -162,7 +278,7 @@ export function buildTrackSegments(
     const coordinate: TrackCoordinate = [point.latitude, point.longitude]
     const previous = segment[segment.length - 1]
     if (previous) {
-      const elapsedSeconds = Math.max(0, (point.timestamp - previous.time) / 1000)
+      const elapsedSeconds = Math.max(0, (point.timestamp - previous.timestamp) / 1000)
       const expectedDistance = Math.max(0.8, elapsedSeconds * MAX_SPEED_KM_PER_SECOND)
       if (
         elapsedSeconds > MAX_GAP_SECONDS ||
@@ -171,7 +287,7 @@ export function buildTrackSegments(
         finishSegment()
       }
     }
-    segment.push({ point: coordinate, heading: point.heading, time: point.timestamp })
+    segment.push({ point: coordinate, heading: point.heading, timestamp: point.timestamp })
   }
   finishSegment()
   return segments

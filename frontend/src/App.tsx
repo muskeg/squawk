@@ -23,7 +23,8 @@ import {
   formatISO8601Time,
   parseISO8601,
 } from './dateTime'
-import { buildTrackSegments, type TrackCoordinate } from './trackGeometry'
+import { buildTrackSegments, type TrackCoordinate, type TrackSegment } from './trackGeometry'
+import { SmoothPolyline } from './SmoothPolyline'
 
 const HOUR_MS = 60 * 60 * 1000
 const MIN_TIMELINE_WINDOW_MS = 60_000
@@ -920,7 +921,7 @@ export default function App() {
   }, [showAllPaths, positionedIds, historyQueryStart, historyQueryEnd])
 
   const visiblePaths = useMemo(() => {
-    const result: Record<string, TrackCoordinate[][]> = {}
+    const result: Record<string, TrackSegment[]> = {}
     if (!showAllPaths) return result
     for (const id of positionedIds.split(',').filter(Boolean)) {
       if (id === selectedHex) continue
@@ -929,10 +930,10 @@ export default function App() {
     return result
   }, [allPaths, isLive, positionedIds, selectedHex, showAllPaths, trackDisplayTime])
 
-  const trackBridges = (segments: TrackCoordinate[][]) =>
+  const trackBridges = (segments: TrackSegment[]) =>
     segments.slice(1).map((segment, index) => [
-      segments[index][segments[index].length - 1],
-      segment[0],
+      segments[index].coordinates[segments[index].coordinates.length - 1],
+      segment.coordinates[0],
     ] as TrackCoordinate[])
 
   const enterHistory = (timestamp = timelineAt) => {
@@ -1049,9 +1050,9 @@ export default function App() {
               />
             ))}
             {selectedHex && selectedTrackSegments.map((track, index) => (
-              <Polyline
+              <SmoothPolyline
                 key={`selected-track-${index}`}
-                positions={track}
+                segment={track}
                 pathOptions={{
                   color: stableColor(selectedHex, aircraftPalette),
                   weight: 2.4,
@@ -1065,12 +1066,14 @@ export default function App() {
               <Polyline
                 key={`selected-gap-${index}`}
                 positions={bridge}
+                smoothFactor={0}
                 pathOptions={{
                   color: stableColor(selectedHex, aircraftPalette),
                   weight: 1.6,
                   opacity: 0.42,
                   dashArray: '3 7',
                   lineCap: 'round',
+                  lineJoin: 'round',
                 }}
               />
             ))}
@@ -1078,9 +1081,9 @@ export default function App() {
               .filter((item) => item.hex !== selectedHex)
               .flatMap((item) =>
                 (visiblePaths[item.hex] ?? []).map((track, index) => (
-                  <Polyline
+                  <SmoothPolyline
                     key={`track-${item.hex}-${index}`}
-                    positions={track}
+                    segment={track}
                     pathOptions={{
                       color: stableColor(item.hex, aircraftPalette),
                       weight: 1.8,
@@ -1098,12 +1101,14 @@ export default function App() {
                   <Polyline
                     key={`track-gap-${item.hex}-${index}`}
                     positions={bridge}
+                    smoothFactor={0}
                     pathOptions={{
                       color: stableColor(item.hex, aircraftPalette),
                       weight: 1.4,
                       opacity: 0.34,
                       dashArray: '3 7',
                       lineCap: 'round',
+                      lineJoin: 'round',
                     }}
                   />
                 )),

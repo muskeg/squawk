@@ -1,63 +1,64 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildTrackSegments, smoothTrackSegment } from './trackGeometry'
+import {
+  buildTrackSegments,
+  smoothProjectedTrack,
+  type ProjectedPoint,
+} from './trackGeometry'
 
-describe('smoothTrackSegment', () => {
-  it('interpolates a continuous curve through every distinct observation', () => {
-    const observations: [number, number][] = [
-      [45.0, -73.0],
-      [45.01, -72.99],
-      [45.02, -72.96],
-      [45.01, -72.93],
+describe('smoothProjectedTrack', () => {
+  it('subdivides projected observations while preserving every turn fix', () => {
+    const observations: ProjectedPoint[] = [
+      [0, 0],
+      [20, 0],
+      [40, 20],
+      [40, 60],
     ]
 
-    const curve = smoothTrackSegment(observations)
+    const curve = smoothProjectedTrack(observations)
 
     expect(curve.length).toBeGreaterThan(observations.length)
     expect(curve[0]).toEqual(observations[0])
     for (const observation of observations) {
-      expect(curve.some((point) =>
-        Math.abs(point[0] - observation[0]) < 1e-12 &&
-        Math.abs(point[1] - observation[1]) < 1e-12,
-      )).toBe(true)
+      expect(curve).toContainEqual(observation)
     }
   })
 
-  it('unwraps tracks crossing the antimeridian', () => {
-    const curve = smoothTrackSegment([
-      [0, 179.9],
-      [0.01, -180],
-      [0.02, -179.9],
+  it('uses sparse duplicate-free points without adding degenerate segments', () => {
+    const curve = smoothProjectedTrack([
+      [0, 0],
+      [0, 0],
+      [10, 0],
     ])
 
-    expect(curve.every((point, index) =>
-      index === 0 || Math.abs(point[1] - curve[index - 1][1]) < 0.11,
-    )).toBe(true)
-    expect(curve[curve.length - 1][1]).toBeCloseTo(180.1, 10)
+    expect(curve).toEqual([[0, 0], [10, 0]])
   })
 
-  it('keeps duplicate-free sparse tracks linear', () => {
-    expect(smoothTrackSegment([
-      [45, -73],
-      [45, -73],
-      [45.01, -72.99],
-    ])).toHaveLength(2)
+  it('reduces only nearly collinear long-run jitter in screen space', () => {
+    const curve = smoothProjectedTrack([
+      [0, 0],
+      [10, 0.5],
+      [20, 0],
+      [30, 0.5],
+      [40, 0],
+    ])
+
+    expect(curve.length).toBeLessThan(41)
+    expect(curve[0]).toEqual([0, 0])
+    expect(curve[curve.length - 1]).toEqual([40, 0])
   })
 
-  it('follows reported headings through a turn without runaway overshoot', () => {
-    const curve = smoothTrackSegment([
-      [45, -73],
-      [45.01, -73],
-      [45.01, -72.99],
-    ], [0, 0, 90])
+  it('uses heading-aware tangents across a wide turn gap', () => {
+    const curve = smoothProjectedTrack(
+      [[0, 0], [20, 20], [40, 20]],
+      [90, 0, 270],
+      [0, 4000, 5000],
+    )
 
-    expect(curve[0]).toEqual([45, -73])
-    expect(curve[curve.length - 1]).toEqual([45.01, -72.99])
-    expect(curve.every((point) =>
-      point[0] >= 45 - 1e-12 &&
-      point[0] <= 45.0125 &&
-      point[1] >= -73 - 1e-12 &&
-      point[1] <= -72.9875,
+    expect(curve[0]).toEqual([0, 0])
+    expect(curve[curve.length - 1]).toEqual([40, 20])
+    expect(curve.every(([x, y]) =>
+      Number.isFinite(x) && Number.isFinite(y) && x >= -1 && x <= 45 && y >= -1 && y <= 45,
     )).toBe(true)
   })
 })
@@ -81,9 +82,9 @@ describe('buildTrackSegments', () => {
     ], start + 1000_000, false)
 
     expect(segments).toHaveLength(3)
-    expect(segments[0][0]).toEqual([45, -73])
-    expect(segments[1][0]).toEqual([45.002, -73])
-    expect(segments[2][0]).toEqual([46, -73])
+    expect(segments[0].coordinates[0]).toEqual([45, -73])
+    expect(segments[1].coordinates[0]).toEqual([45.002, -73])
+    expect(segments[2].coordinates[0]).toEqual([46, -73])
   })
 
   it('ignores invalid observations and honors the historical display time', () => {
@@ -96,6 +97,7 @@ describe('buildTrackSegments', () => {
     ], Date.parse('2026-01-01T12:00:10Z'), false)
 
     expect(segments).toHaveLength(1)
-    expect(segments[0][segments[0].length - 1][0]).toBeCloseTo(45.001, 12)
+    const lastPoint = segments[0].coordinates[segments[0].coordinates.length - 1]
+    expect(lastPoint[0]).toBeCloseTo(45.001, 12)
   })
 })
