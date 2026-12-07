@@ -2,64 +2,73 @@ import { describe, expect, it } from 'vitest'
 
 import {
   buildTrackSegments,
-  smoothProjectedTrack,
-  type ProjectedPoint,
+  projectMercator,
+  unprojectMercator,
+  updateTrackCurveCache,
+  type TrackCoordinate,
 } from './trackGeometry'
 
-describe('smoothProjectedTrack', () => {
-  it('subdivides projected observations while preserving every turn fix', () => {
-    const observations: ProjectedPoint[] = [
-      [0, 0],
-      [20, 0],
-      [40, 20],
-      [40, 60],
+describe('updateTrackCurveCache', () => {
+  it('uses stable Mercator coordinates and eight subdivisions per segment', () => {
+    const observations: TrackCoordinate[] = [
+      [45, -73],
+      [45.001, -72.999],
+      [45.002, -72.997],
     ]
 
-    const curve = smoothProjectedTrack(observations)
+    const curve = updateTrackCurveCache(observations)
 
-    expect(curve.length).toBeGreaterThan(observations.length)
-    expect(curve[0]).toEqual(observations[0])
-    for (const observation of observations) {
-      expect(curve).toContainEqual(observation)
+    expect(curve.smoothed).toHaveLength(17)
+    expect(curve.smoothed[0]).toEqual(projectMercator(observations[0]))
+    expect(curve.smoothed[8]).toEqual(projectMercator(observations[1], -73))
+    expect(unprojectMercator(curve.smoothed[8])[0]).toBeCloseTo(observations[1][0], 10)
+    expect(unprojectMercator(curve.smoothed[8])[1]).toBeCloseTo(observations[1][1], 10)
+    expect(curve.smoothed[16]).toEqual(projectMercator(observations[2], -72.999))
+  })
+
+  it('keeps collinear projected fixes on a clean straight line', () => {
+    const observations: TrackCoordinate[] = [
+      [0, 0],
+      [0, 0.001],
+      [0, 0.002],
+      [0, 0.003],
+    ]
+    const curve = updateTrackCurveCache(observations)
+
+    for (const point of curve.smoothed) {
+      expect(Math.abs(point[1])).toBeLessThan(0.000001)
     }
   })
 
-  it('uses sparse duplicate-free points without adding degenerate segments', () => {
-    const curve = smoothProjectedTrack([
-      [0, 0],
-      [0, 0],
-      [10, 0],
-    ])
+  it('preserves the unchanged prefix when a new fix is appended', () => {
+    const initial: TrackCoordinate[] = [
+      [45, -73],
+      [45.001, -72.999],
+      [45.002, -72.997],
+      [45.002, -72.995],
+    ]
+    const cached = updateTrackCurveCache(initial)
+    const extended = updateTrackCurveCache([
+      ...initial,
+      [45.001, -72.993],
+    ], cached)
 
-    expect(curve).toEqual([[0, 0], [10, 0]])
+    expect(extended.smoothed).toHaveLength(33)
+    for (let index = 0; index < 17; index++) {
+      expect(extended.smoothed[index]).toBe(cached.smoothed[index])
+    }
   })
 
-  it('reduces only nearly collinear long-run jitter in screen space', () => {
-    const curve = smoothProjectedTrack([
-      [0, 0],
-      [10, 0.5],
-      [20, 0],
-      [30, 0.5],
-      [40, 0],
+  it('handles a track crossing the antimeridian continuously', () => {
+    const curve = updateTrackCurveCache([
+      [0, 179.999],
+      [0.001, -179.999],
     ])
 
-    expect(curve.length).toBeLessThan(41)
-    expect(curve[0]).toEqual([0, 0])
-    expect(curve[curve.length - 1]).toEqual([40, 0])
-  })
-
-  it('uses heading-aware tangents across a wide turn gap', () => {
-    const curve = smoothProjectedTrack(
-      [[0, 0], [20, 20], [40, 20]],
-      [90, 0, 270],
-      [0, 4000, 5000],
-    )
-
-    expect(curve[0]).toEqual([0, 0])
-    expect(curve[curve.length - 1]).toEqual([40, 20])
-    expect(curve.every(([x, y]) =>
-      Number.isFinite(x) && Number.isFinite(y) && x >= -1 && x <= 45 && y >= -1 && y <= 45,
+    expect(curve.smoothed.every((point, index) =>
+      index === 0 || point[0] > curve.smoothed[index - 1][0],
     )).toBe(true)
+    expect(unprojectMercator(curve.smoothed[8])[1]).toBeCloseTo(180.001, 10)
   })
 })
 
@@ -99,5 +108,20 @@ describe('buildTrackSegments', () => {
     expect(segments).toHaveLength(1)
     const lastPoint = segments[0].coordinates[segments[0].coordinates.length - 1]
     expect(lastPoint[0]).toBeCloseTo(45.001, 12)
+  })
+
+  it('filters fixes less than 40 meters from the last accepted point', () => {
+    const start = Date.parse('2026-01-01T12:00:00Z')
+    const segments = buildTrackSegments([
+      { latitude: 45, longitude: -73, seen_at: new Date(start).toISOString() },
+      { latitude: 45.0002, longitude: -73, seen_at: new Date(start + 1000).toISOString() },
+      { latitude: 45.0006, longitude: -73, seen_at: new Date(start + 2000).toISOString() },
+    ], start + 10_000, false)
+
+    expect(segments).toHaveLength(1)
+    expect(segments[0].coordinates).toEqual([
+      [45, -73],
+      [45.0006, -73],
+    ])
   })
 })
