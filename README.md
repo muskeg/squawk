@@ -85,4 +85,5 @@ npm --prefix frontend run build
 ## Deploy
 
 - Docker Compose builds the app and stores its database in the `squawk-data` volume.
-- Kubernetes examples are in [`deploy/kubernetes/`](deploy/kubernetes/). They use a persistent volume claim and expect the image `ghcr.io/muskeg/squawk:latest`.
+- Kubernetes manifests are in [`deploy/kubernetes/`](deploy/kubernetes/). The GitHub Actions workflow runs tests on pull requests, publishes `ghcr.io/muskeg/squawk` on pushes to `main`, and pins the Kubernetes Deployment to the published commit image so Argo CD rolls it out.
+- The Argo CD registration and ingress are managed in the `muskeg/homelab-apps` repository.
