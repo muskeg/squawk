@@ -24,7 +24,8 @@ import {
   parseISO8601,
 } from './dateTime'
 import { buildTrackSegments, type TrackCoordinate, type TrackSegment } from './trackGeometry'
-import { SmoothPolyline } from './SmoothPolyline'
+import { RawTrackPolyline } from './RawTrackPolyline'
+import { categoryAircraftShape, categoryHasHeading } from './aircraftShapes'
 
 const HOUR_MS = 60 * 60 * 1000
 const MIN_TIMELINE_WINDOW_MS = 60_000
@@ -175,7 +176,7 @@ function categoryKind(category?: number): AircraftKind {
   if (category === 39) return 'rotorcraft'
   if (category === 25) return 'glider'
   if (category === 26) return 'balloon'
-  if (category === 27 || category === 28 || category === 29) return 'drone'
+  if (category === 27 || category === 29) return 'drone'
   if (category === 17 || category === 18) return 'ground'
   if (category !== undefined && category >= 19 && category <= 21) return 'obstacle'
   return 'airplane'
@@ -227,9 +228,10 @@ function stableColor(hex: string, palette: AircraftPalette) {
 
 function aircraftIcon(item: Aircraft, selected: boolean, palette: AircraftPalette, showId: boolean) {
   const kind = categoryKind(item.category)
-  const rotation = kind === 'airplane' || kind === 'rotorcraft' || kind === 'glider'
-    ? item.heading ?? 0
-    : 0
+  const usesCategoryShape = item.category === undefined ||
+    (item.category >= 32 && item.category <= 39) ||
+    [25, 26, 28, 30].includes(item.category)
+  const rotation = categoryHasHeading(item.category) ? item.heading ?? 0 : 0
   const color = item.on_ground ? '#94a3b8' : stableColor(item.hex, palette)
   const identifier = (item.callsign?.trim() || item.hex)
     .replace(/&/g, '&amp;')
@@ -238,7 +240,7 @@ function aircraftIcon(item: Aircraft, selected: boolean, palette: AircraftPalett
     .replace(/"/g, '&quot;')
   return divIcon({
     className: 'aircraft-marker',
-    html: `<span class="aircraft-symbol ${selected ? 'selected' : ''}" style="--marker-color:${color};--heading:${rotation}deg"><svg viewBox="0 0 24 24" aria-hidden="true">${aircraftPaths[kind]}</svg></span>${showId ? `<span class="aircraft-id">${identifier}</span>` : ''}`,
+    html: `<span class="aircraft-symbol ${selected ? 'selected' : ''}" style="--marker-color:${color};--heading:${rotation}deg"><svg viewBox="${usesCategoryShape ? '-13.5 -11 27 22' : '0 0 24 24'}" aria-hidden="true">${usesCategoryShape ? categoryAircraftShape(item.category) : aircraftPaths[kind]}</svg></span>${showId ? `<span class="aircraft-id">${identifier}</span>` : ''}`,
     iconSize: selected ? [34, 34] : [28, 28],
     iconAnchor: selected ? [17, 17] : [14, 14],
   })
@@ -1050,7 +1052,7 @@ export default function App() {
               />
             ))}
             {selectedHex && selectedTrackSegments.map((track, index) => (
-              <SmoothPolyline
+              <RawTrackPolyline
                 key={`selected-track-${index}`}
                 segment={track}
                 pathOptions={{
@@ -1081,7 +1083,7 @@ export default function App() {
               .filter((item) => item.hex !== selectedHex)
               .flatMap((item) =>
                 (visiblePaths[item.hex] ?? []).map((track, index) => (
-                  <SmoothPolyline
+                  <RawTrackPolyline
                     key={`track-${item.hex}-${index}`}
                     segment={track}
                     pathOptions={{
