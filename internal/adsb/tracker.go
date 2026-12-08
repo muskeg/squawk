@@ -11,6 +11,8 @@ import (
 	"github.com/muskeg/squawk/internal/store"
 )
 
+const maxPositionSpeedKmh = 1200.0
+
 type Aircraft struct {
 	Hex                  string    `json:"hex"`
 	Callsign             string    `json:"callsign,omitempty"`
@@ -93,6 +95,7 @@ func haversineKm(lat1, lon1, lat2, lon2 float64) float64 {
 	dLon := toRad(lon2 - lon1)
 	a := math.Sin(dLat/2)*math.Sin(dLat/2) +
 		math.Cos(toRad(lat1))*math.Cos(toRad(lat2))*math.Sin(dLon/2)*math.Sin(dLon/2)
+	a = math.Max(0, math.Min(1, a))
 	return earthRadiusKm * 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
 }
 
@@ -326,8 +329,7 @@ func (t *Tracker) decodePosition(aircraft *Aircraft, decoded Decoded, now time.T
 	if format >= 0 {
 		refLat, refLon := t.receiverLat, t.receiverLon
 		hasReference := t.hasReference
-		if aircraft.Latitude != nil && aircraft.Longitude != nil &&
-			now.Sub(aircraft.LastPositionAt) <= 10*time.Minute {
+		if aircraft.Latitude != nil && aircraft.Longitude != nil {
 			refLat, refLon = *aircraft.Latitude, *aircraft.Longitude
 			hasReference = true
 		}
@@ -366,11 +368,11 @@ func (t *Tracker) positionPlausible(aircraft *Aircraft, latitude, longitude floa
 		return true
 	}
 	elapsed := now.Sub(aircraft.LastPositionAt)
-	if elapsed <= 0 || elapsed > 10*time.Minute {
-		return true
+	distance := haversineKm(*aircraft.Latitude, *aircraft.Longitude, latitude, longitude)
+	if elapsed <= 0 {
+		return distance == 0
 	}
-	maxDistance := 2.0 + elapsed.Seconds()*0.65
-	return haversineKm(*aircraft.Latitude, *aircraft.Longitude, latitude, longitude) <= maxDistance
+	return distance/elapsed.Hours() <= maxPositionSpeedKmh
 }
 
 func (t *Tracker) TrackCount() int {
