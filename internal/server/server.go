@@ -206,6 +206,7 @@ func (s *Server) tracks(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	allAircraft := r.URL.Query().Get("all") == "true"
 	hexValues := strings.Split(r.URL.Query().Get("hex"), ",")
 	hexCodes := make([]string, 0, len(hexValues))
 	seen := make(map[string]struct{}, len(hexValues))
@@ -220,7 +221,7 @@ func (s *Server) tracks(w http.ResponseWriter, r *http.Request) {
 		seen[hexCode] = struct{}{}
 		hexCodes = append(hexCodes, hexCode)
 	}
-	if len(hexCodes) == 0 {
+	if len(hexCodes) == 0 && !allAircraft {
 		http.Error(w, "hex is required", http.StatusBadRequest)
 		return
 	}

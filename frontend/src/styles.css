@@ -110,6 +110,61 @@ button:focus-visible, select:focus-visible, input:focus-visible {
 .map-actions button:hover, .timeline-controls button:hover { background: #252c20; border-color: rgba(231,239,223,.28); }
 .map-actions button:active, .timeline-controls button:active { transform: translateY(1px); }
 .map-actions button:disabled, .timeline-controls button:disabled { opacity: .38; cursor: not-allowed; }
+.aircraft-list {
+  position: absolute; z-index: 610; top: 96px; left: 14px; width: 244px;
+  max-height: calc(100% - 188px); display: flex; flex-direction: column; overflow: hidden;
+  color: #e7ede0; background: rgba(17,21,15,.94); border: 1px solid rgba(232,240,224,.16);
+  border-radius: 11px; box-shadow: 0 14px 40px rgba(6,9,4,.24);
+  backdrop-filter: blur(8px); transition: opacity 160ms ease, transform 160ms ease;
+}
+.aircraft-list.panel-obscured { opacity: 0; transform: translateX(-12px); pointer-events: none; }
+.aircraft-list-heading {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 13px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.aircraft-list-heading > div { display: grid; gap: 4px; }
+.aircraft-list-heading strong { font-size: 13px; letter-spacing: -.02em; }
+.aircraft-list-items {
+  min-height: 0; overflow-y: auto; padding: 5px;
+  scrollbar-color: #46503f transparent; scrollbar-width: thin;
+}
+.aircraft-list-item {
+  width: 100%; display: grid; grid-template-columns: 34px minmax(0,1fr) auto;
+  align-items: center; gap: 8px; padding: 8px;
+  color: inherit; background: transparent; border: 1px solid transparent; border-radius: 8px;
+  cursor: pointer; text-align: left; transition: background 120ms ease, border-color 120ms ease;
+}
+.aircraft-list-item:hover { background: rgba(229,239,216,.06); border-color: rgba(229,239,216,.08); }
+.aircraft-list-item.selected {
+  background: rgba(212,240,111,.08); border-color: rgba(212,240,111,.3);
+}
+.aircraft-list-symbol { display: grid; place-items: center; width: 34px; height: 34px; }
+.aircraft-list-symbol svg {
+  width: 29px; height: 29px; fill: var(--marker-color); stroke: #10150d; stroke-width: .8px;
+  transform: rotate(var(--heading)); filter: drop-shadow(0 2px 3px rgba(10,14,8,.82));
+}
+.aircraft-list-item.selected .aircraft-list-symbol svg {
+  stroke: #f8fbf4; stroke-width: 1px; filter: drop-shadow(0 0 3px var(--marker-color));
+}
+.aircraft-list-identity, .aircraft-list-data { display: grid; min-width: 0; gap: 3px; }
+.aircraft-list-identity strong {
+  overflow: hidden; font: 600 11px/1.2 "DM Mono", monospace;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.aircraft-list-identity small, .aircraft-list-data small {
+  color: var(--quiet); font: 400 8px/1.2 "DM Mono", monospace;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.aircraft-list-data { justify-items: end; }
+.aircraft-list-data strong {
+  color: #cbd4c4; font: 500 9px/1.2 "DM Mono", monospace; white-space: nowrap;
+}
+.aircraft-list-empty {
+  display: grid; place-items: center; gap: 4px; min-height: 92px; padding: 16px;
+  color: var(--quiet); text-align: center;
+}
+.aircraft-list-empty span { color: var(--accent); font-size: 20px; }
+.aircraft-list-empty p { margin: 0; font-size: 10px; }
 .historical-banner {
   position: absolute; z-index: 600; top: 55px; left: 52px; display: grid;
   grid-template-columns: 14ch 2ch 26ch; align-items: center; width: max-content; min-height: 26px;
@@ -264,6 +319,8 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   cursor: grab; outline: none; touch-action: none; user-select: none;
 }
 .timeline-ruler:active { cursor: grabbing; }
+.timeline-ruler.selecting-export { cursor: crosshair; }
+.timeline-ruler.selecting-export:active { cursor: crosshair; }
 .timeline-ruler:focus-visible { border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(212,240,111,.6); }
 .timeline-ticks {
   position: absolute; inset: 2px 9px 4px; pointer-events: none;
@@ -290,6 +347,24 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   content: ""; position: absolute; left: 50%; top: -2px; width: 7px; height: 7px;
   border-radius: 2px 2px 5px 5px; background: var(--accent); transform: translateX(-50%);
 }
+.timeline-export-range {
+  position: absolute; z-index: 3; top: 14px; height: 10px; min-width: 2px;
+  background: rgba(212,240,111,.2); border-top: 1px solid var(--accent);
+  border-bottom: 1px solid var(--accent); pointer-events: none;
+}
+.timeline-export-range button {
+  position: absolute; z-index: 2; top: -7px; bottom: -7px; width: 12px; padding: 0;
+  pointer-events: auto; background: transparent; border: 0; cursor: ew-resize; touch-action: none;
+}
+.timeline-export-range button::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 5px; width: 2px;
+  background: var(--accent); border-radius: 2px; box-shadow: 0 0 8px rgba(212,240,111,.38);
+}
+.export-range-start { left: -6px; }
+.export-range-end { right: -6px; }
+.timeline-export-range button:hover::after, .timeline-export-range button:focus-visible::after {
+  width: 4px; left: 4px; background: #efffb2;
+}
 .timeline-time-label {
   position: absolute; left: 50%; bottom: calc(100% + 4px); min-width: 34px; padding: 3px 5px;
   color: #171b12; background: var(--accent); border-radius: 4px;
@@ -312,6 +387,30 @@ button:focus-visible, select:focus-visible, input:focus-visible {
 }
 .timeline-controls .transport-play { width: 32px; height: 28px; padding: 0; font-size: 10px; }
 .timeline-controls .timeline-range { max-width: 88px; }
+.timeline-controls .export-control {
+  color: #171b12; background: var(--accent); border-color: var(--accent); font-weight: 700;
+}
+.timeline-controls .export-control:hover { background: #e0fa87; border-color: #e0fa87; }
+.timeline-controls .export-control.selecting {
+  min-width: 76px; color: var(--accent); background: rgba(212,240,111,.08);
+  border-color: rgba(212,240,111,.5);
+}
+.timeline-controls .export-cancel {
+  width: 25px; padding-inline: 0; color: var(--muted); font-size: 15px;
+}
+.export-range-hint {
+  position: absolute; z-index: 655; left: 50%; bottom: 76px; display: flex;
+  align-items: center; gap: 11px; max-width: min(740px, calc(100% - 32px));
+  padding: 8px 11px; color: #e7ede0; background: rgba(15,19,14,.96);
+  border: 1px solid rgba(212,240,111,.3); border-radius: 8px;
+  box-shadow: 0 10px 30px rgba(6,9,4,.25); transform: translateX(-50%);
+  pointer-events: none;
+}
+.export-range-hint strong, .export-range-hint small {
+  overflow: hidden; font: 500 10px/1.2 "DM Mono", monospace;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.export-range-hint small { color: var(--muted); }
 
 .range-picker {
   position: absolute; z-index: 760; left: max(14px, calc((100% - min(940px, 100% - 390px)) / 2));
@@ -413,6 +512,11 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   .leaflet-control-attribution { display: none; }
   .map-actions { top: 10px; left: 49px; }
   .historical-banner { top: 50px; left: 49px; max-width: calc(100% - 57px); }
+  .aircraft-list {
+    top: 88px; left: 8px; width: min(244px, calc(100% - 16px)); max-height: min(34%, 260px);
+  }
+  .aircraft-list-heading { padding: 9px 10px 8px; }
+  .aircraft-list-items { max-height: 176px; }
   .timeline-panel {
     right: 8px; bottom: 8px; left: 8px; grid-template-columns: 1fr auto; gap: 5px 9px;
     padding: 8px; transform: none;
@@ -425,6 +529,8 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   .timeline-ticks small { font-size: 7px; }
   .timeline-ticks span:nth-child(even) small { display: none; }
   .range-picker { right: 8px; bottom: 112px; left: 8px; width: auto; }
+  .export-range-hint { right: 8px; bottom: 112px; left: 8px; max-width: none; transform: none; }
+  .export-range-hint small { display: none; }
   .details.open { z-index: 700; bottom: 158px; max-height: 42%; }
   .app-menu { inset: 0; width: auto; border: 0; border-radius: 0; padding: 17px; }
   .panel-scrim { display: none; }

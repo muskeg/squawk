@@ -545,9 +545,6 @@ func (s *Store) History(hexCode string, from, to time.Time, limit int) ([]Histor
 
 func (s *Store) Histories(hexCodes []string, from, to time.Time, limit int) (map[string][]HistoryPoint, error) {
 	result := make(map[string][]HistoryPoint, len(hexCodes))
-	if len(hexCodes) == 0 {
-		return result, nil
-	}
 	if len(hexCodes) > 500 {
 		return nil, fmt.Errorf("too many aircraft")
 	}
@@ -555,11 +552,18 @@ func (s *Store) Histories(hexCodes []string, from, to time.Time, limit int) (map
 		limit = 1000
 	}
 
-	placeholders := make([]string, len(hexCodes))
 	args := make([]any, 0, len(hexCodes)+3)
-	for index, hexCode := range hexCodes {
-		placeholders[index] = "?"
-		args = append(args, hexCode)
+	hexFilter := ""
+	if len(hexCodes) > 0 {
+		placeholders := make([]string, len(hexCodes))
+		for index, hexCode := range hexCodes {
+			placeholders[index] = "?"
+			args = append(args, hexCode)
+		}
+		hexFilter = "WHERE hex IN (" + strings.Join(placeholders, ",") + `)
+				AND `
+	} else {
+		hexFilter = "WHERE "
 	}
 	args = append(args,
 		from.UTC().Format(time.RFC3339Nano),
@@ -573,8 +577,7 @@ func (s *Store) Histories(hexCodes []string, from, to time.Time, limit int) (map
 					PARTITION BY hex ORDER BY seen_at DESC, id DESC
 				) AS row_number
 			FROM observations
-			WHERE hex IN (` + strings.Join(placeholders, ",") + `)
-				AND seen_at >= ? AND seen_at <= ?
+			` + hexFilter + `seen_at >= ? AND seen_at <= ?
 		)
 		SELECT ` + historyColumns + `
 		FROM ranked

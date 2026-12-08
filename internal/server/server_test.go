@@ -97,3 +97,34 @@ func TestTracksReturnsRequestedAircraftInOneResponse(t *testing.T) {
 		t.Fatalf("tracks = %#v", payload.Tracks)
 	}
 }
+
+func TestTracksCanReturnAllAircraft(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	now := time.Now().UTC()
+	for _, hexCode := range []string{"ABC123", "DEF456"} {
+		if err := st.InsertObservation(store.Observation{Hex: hexCode, SeenAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := New(adsb.NewTracker(), st, Config{})
+	request := httptest.NewRequest(http.MethodGet, "/api/tracks?all=true&limit=100", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var payload struct {
+		Tracks map[string][]store.HistoryPoint `json:"tracks"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Tracks["ABC123"]) != 1 || len(payload.Tracks["DEF456"]) != 1 {
+		t.Fatalf("tracks = %#v", payload.Tracks)
+	}
+}

@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
+  CSSProperties,
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
 } from 'react'
@@ -25,7 +26,9 @@ import {
 } from './dateTime'
 import { buildTrackSegments, type TrackCoordinate, type TrackSegment } from './trackGeometry'
 import { RawTrackPolyline } from './RawTrackPolyline'
-import { categoryAircraftShape, categoryHasHeading } from './aircraftShapes'
+import { categoryHasHeading } from './aircraftShapes'
+import { aircraftGlyph } from './aircraftGlyph'
+import { exportTimelineAnimation } from './animationExport'
 
 const HOUR_MS = 60 * 60 * 1000
 const MIN_TIMELINE_WINDOW_MS = 60_000
@@ -120,8 +123,6 @@ function parseTimestamp(value?: string) {
   return timestamp !== undefined && timestamp > 0 ? timestamp : undefined
 }
 
-type AircraftKind = 'airplane' | 'rotorcraft' | 'glider' | 'balloon' | 'drone' | 'ground' | 'obstacle'
-
 type TimelinePointer = { x: number; y: number }
 type TimelineGesture =
   | {
@@ -172,26 +173,6 @@ function categoryName(category?: number) {
   return categoryNames[category] ?? `Emitter category ${category}`
 }
 
-function categoryKind(category?: number): AircraftKind {
-  if (category === 39) return 'rotorcraft'
-  if (category === 25) return 'glider'
-  if (category === 26) return 'balloon'
-  if (category === 27 || category === 29) return 'drone'
-  if (category === 17 || category === 18) return 'ground'
-  if (category !== undefined && category >= 19 && category <= 21) return 'obstacle'
-  return 'airplane'
-}
-
-const aircraftPaths: Record<AircraftKind, string> = {
-  airplane: '<path d="M12 1.8 14.7 9 22 13.2v2l-7.3-1.8L14 21h-1.5l-1-7.6-7 1.8v-2L11.3 9z"/>',
-  rotorcraft: '<path d="M10.5 6.5h8v4h-4l-1 2.5h5v2h-6.2l-1.8-2.1H7v-2h3.1zM7 4h14v1.5H7zM18.7 15l3.3-2v4l-3.3 1zM12 3v4.5h1.5V3z"/>',
-  glider: '<path d="m12 3 1.3 8.5L23 13l-10 1.4L11.5 21h-1L10 14.5 1 13l9.1-1.5z"/>',
-  balloon: '<path d="M12 2c5 0 7 3.7 7 7.5 0 4.8-4 8.2-5.3 9.5h-3.4C9 17.7 5 14.3 5 9.5 5 5.7 7 2 12 2zm-1.4 17h2.8l.6 3h-4z"/>',
-  drone: '<circle cx="7" cy="7" r="3.5"/><circle cx="17" cy="7" r="3.5"/><circle cx="7" cy="17" r="3.5"/><circle cx="17" cy="17" r="3.5"/><path d="M8.5 8.5h7v7h-7z"/>',
-  ground: '<path d="M4 13h16l-2-6h-4l-1-3h-2l-1 3H6zm0 2h16v3H4z"/><circle cx="7" cy="19" r="2"/><circle cx="17" cy="19" r="2"/>',
-  obstacle: '<path d="m12 3 5 18H7zM8 15h8M9.5 10h5M12 3v18"/>',
-}
-
 type MapTheme = 'monochrome' | 'midnight' | 'standard'
 type AircraftPalette = 'radar' | 'aurora' | 'signal'
 
@@ -227,10 +208,7 @@ function stableColor(hex: string, palette: AircraftPalette) {
 }
 
 function aircraftIcon(item: Aircraft, selected: boolean, palette: AircraftPalette, showId: boolean) {
-  const kind = categoryKind(item.category)
-  const usesCategoryShape = item.category === undefined ||
-    (item.category >= 32 && item.category <= 39) ||
-    [25, 26, 28, 30].includes(item.category)
+  const glyph = aircraftGlyph(item)
   const rotation = categoryHasHeading(item.category) ? item.heading ?? 0 : 0
   const color = stableColor(item.hex, palette)
   const identifier = (item.callsign?.trim() || item.hex)
@@ -240,7 +218,7 @@ function aircraftIcon(item: Aircraft, selected: boolean, palette: AircraftPalett
     .replace(/"/g, '&quot;')
   return divIcon({
     className: 'aircraft-marker',
-    html: `<span class="aircraft-symbol ${selected ? 'selected' : ''}" style="--marker-color:${color};--heading:${rotation}deg"><svg viewBox="${usesCategoryShape ? '-13.5 -11 27 22' : '0 0 24 24'}" aria-hidden="true">${usesCategoryShape ? categoryAircraftShape(item.category) : aircraftPaths[kind]}</svg></span>${showId ? `<span class="aircraft-id">${identifier}</span>` : ''}`,
+    html: `<span class="aircraft-symbol ${selected ? 'selected' : ''}" style="--marker-color:${color};--heading:${rotation}deg"><svg viewBox="${glyph.viewBox}" aria-hidden="true">${glyph.shape}</svg></span>${showId ? `<span class="aircraft-id">${identifier}</span>` : ''}`,
     iconSize: selected ? [42, 42] : [36, 36],
     iconAnchor: selected ? [21, 21] : [18, 18],
   })
@@ -314,6 +292,7 @@ export default function App() {
   const [receiverLat, setReceiverLat] = useState(45.5017)
   const [receiverLon, setReceiverLon] = useState(-73.5673)
   const [maxRangeKm, setMaxRangeKm] = useState(800)
+  const [staleAfterSeconds, setStaleAfterSeconds] = useState(120)
   const [storage, setStorage] = useState<StorageResponse>()
   const [showAppMenu, setShowAppMenu] = useState(false)
   const [mapTheme, setMapTheme] = useState<MapTheme>(() =>
@@ -327,6 +306,9 @@ export default function App() {
   )
   const [showAircraftIds, setShowAircraftIds] = useState(() =>
     localStorage.getItem('squawk.showAircraftIds') === 'true',
+  )
+  const [showReceiverRange, setShowReceiverRange] = useState(() =>
+    localStorage.getItem('squawk.showReceiverRange') === 'true',
   )
   const [allPaths, setAllPaths] = useState<Record<string, HistoryPoint[]>>({})
   const [historyWindowHours, setHistoryWindowHours] = useState(3)
@@ -351,7 +333,10 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false)
   const [playbackSpeed, setPlaybackSpeed] = useState(10)
   const [historicalLoading, setHistoricalLoading] = useState(false)
+  const [exportProgress, setExportProgress] = useState<number>()
+  const [exportRange, setExportRange] = useState<{ start?: number; end?: number }>()
   const mapRef = useRef<LeafletMap | null>(null)
+  const exportAbortRef = useRef<AbortController>()
   const timelineRulerRef = useRef<HTMLDivElement | null>(null)
   const timelineAtRef = useRef(timelineAt)
   const isLiveRef = useRef(isLive)
@@ -363,9 +348,20 @@ export default function App() {
   const timelinePointersRef = useRef(new Map<number, TimelinePointer>())
   const timelineGestureRef = useRef<TimelineGesture>()
   const timelineFlickFrameRef = useRef(0)
+  const draggingExportHandleRef = useRef<'start' | 'end'>()
   isLiveRef.current = isLive
   isPlayingRef.current = isPlaying
   const selectAircraft = useCallback((hex: string) => setSelectedHex(hex), [])
+  const targetAircraft = useCallback((item: Aircraft) => {
+    selectAircraft(item.hex)
+    if (hasPosition(item)) {
+      mapRef.current?.flyTo(
+        [item.latitude, item.longitude],
+        Math.max(mapRef.current.getZoom(), 10),
+        { duration: 0.45 },
+      )
+    }
+  }, [selectAircraft])
 
   useEffect(() => {
     localStorage.setItem('squawk.mapTheme', mapTheme)
@@ -384,6 +380,10 @@ export default function App() {
   }, [showAircraftIds])
 
   useEffect(() => {
+    localStorage.setItem('squawk.showReceiverRange', String(showReceiverRange))
+  }, [showReceiverRange])
+
+  useEffect(() => {
     localStorage.setItem('squawk.displayTimezone', displayTimezone)
   }, [displayTimezone])
 
@@ -394,6 +394,7 @@ export default function App() {
         setReceiverLat(config.receiver_lat)
         setReceiverLon(config.receiver_lon)
         setMaxRangeKm(config.max_range_km)
+        setStaleAfterSeconds(config.stale_after_seconds)
       })
       .catch((error: Error) => {
         if (error.name !== 'AbortError') setApiError(`Configuration unavailable: ${error.message}`)
@@ -630,6 +631,13 @@ export default function App() {
   }, [selectedHex])
 
   const aircraft = isLive ? liveAircraft : historicalAircraft
+  const detectedAircraft = useMemo(() =>
+    [...aircraft].sort((left, right) => {
+      const leftId = left.callsign?.trim() || left.hex
+      const rightId = right.callsign?.trim() || right.hex
+      return leftId.localeCompare(rightId)
+    }),
+  [aircraft])
   const selected = useMemo(
     () => aircraft.find((item) => item.hex === selectedHex),
     [aircraft, selectedHex],
@@ -771,6 +779,26 @@ export default function App() {
     setIsPlaying(false)
   }
 
+  const timelineTimeAt = (clientX: number, element: HTMLElement) => {
+    const bounds = element.getBoundingClientRect()
+    const ratio = Math.min(1, Math.max(0, (clientX - bounds.left) / bounds.width))
+    return Math.min(timelineNow, timelineStart + ratio * timelineWindow)
+  }
+
+  const selectExportRangePoint = (clientX: number, element: HTMLElement) => {
+    const timestamp = timelineTimeAt(clientX, element)
+    setIsPlaying(false)
+    setExportRange((range) => {
+      if (range?.start === undefined) return { start: timestamp }
+      if (range.end === undefined) {
+        return timestamp < range.start
+          ? { start: timestamp, end: range.start }
+          : { start: range.start, end: timestamp }
+      }
+      return { start: timestamp }
+    })
+  }
+
   useEffect(() => {
     const ruler = timelineRulerRef.current
     if (!ruler) return
@@ -786,6 +814,16 @@ export default function App() {
 
   const handleTimelinePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     cancelAnimationFrame(timelineFlickFrameRef.current)
+    if (exportRange !== undefined) {
+      event.preventDefault()
+      const target = event.target as HTMLElement
+      const handle = target.closest<HTMLElement>('[data-export-handle]')?.dataset.exportHandle
+      if (handle === 'start' || handle === 'end') {
+        draggingExportHandleRef.current = handle
+        event.currentTarget.setPointerCapture(event.pointerId)
+      }
+      return
+    }
     event.currentTarget.setPointerCapture(event.pointerId)
     timelinePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
     const pointers = [...timelinePointersRef.current.values()]
@@ -815,6 +853,23 @@ export default function App() {
   }
 
   const handleTimelinePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (exportRange !== undefined) {
+      const handle = draggingExportHandleRef.current
+      if (!handle) return
+      const timestamp = timelineTimeAt(event.clientX, event.currentTarget)
+      setExportRange((range) => {
+        if (!range?.start || range.end === undefined) return range
+        if (handle === 'start') return {
+          start: Math.min(timestamp, range.end - 1),
+          end: range.end,
+        }
+        return {
+          start: range.start,
+          end: Math.max(timestamp, range.start + 1),
+        }
+      })
+      return
+    }
     if (!timelinePointersRef.current.has(event.pointerId)) return
     timelinePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
     const gesture = timelineGestureRef.current
@@ -857,6 +912,15 @@ export default function App() {
   }
 
   const handleTimelinePointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (exportRange !== undefined) {
+      if (draggingExportHandleRef.current) {
+        draggingExportHandleRef.current = undefined
+        event.currentTarget.releasePointerCapture(event.pointerId)
+      } else {
+        selectExportRangePoint(event.clientX, event.currentTarget)
+      }
+      return
+    }
     const gesture = timelineGestureRef.current
     if (
       gesture?.kind === 'pan' &&
@@ -957,6 +1021,7 @@ export default function App() {
     setCustomRangeEnd(undefined)
     setLiveAircraft(latestLiveRef.current.aircraft)
     setFeed(latestLiveRef.current.feed)
+    setExportRange(undefined)
     setIsLive(true)
   }
 
@@ -974,6 +1039,53 @@ export default function App() {
   const usedPercent = stats && stats.max_database_bytes > 0
     ? (stats.database_bytes / stats.max_database_bytes) * 100
     : 0
+
+  const exportAnimation = async (from: number, to: number) => {
+    const map = mapRef.current
+    if (!map || exportProgress !== undefined) return
+    if (to <= from) {
+      setApiError('Select a historical time range before exporting an animation.')
+      return
+    }
+    const controller = new AbortController()
+    exportAbortRef.current = controller
+    setExportProgress(0)
+    setApiError('')
+    const bounds = map.getContainer().getBoundingClientRect()
+    const center = map.getCenter()
+    try {
+      await exportTimelineAnimation({
+        from,
+        to,
+        playbackSpeed,
+        width: Math.max(320, Math.round(bounds.width)),
+        height: Math.max(240, Math.round(bounds.height)),
+        center: { lat: center.lat, lng: center.lng },
+        zoom: map.getZoom(),
+        tileUrl: mapThemes[mapTheme].url,
+        labelTileUrl: mapTheme === 'monochrome'
+          ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}'
+          : mapTheme === 'midnight'
+            ? mapLabelUrl
+            : undefined,
+        attribution: mapThemes[mapTheme].attribution,
+        colorFor: (hex) => stableColor(hex, aircraftPalette),
+        staleAfterMs: staleAfterSeconds * 1000,
+        signal: controller.signal,
+        onProgress: setExportProgress,
+      })
+    } catch (error) {
+      if ((error as Error).name !== 'AbortError') {
+        setApiError(`Animation export failed: ${(error as Error).message}`)
+      }
+    } finally {
+      exportAbortRef.current = undefined
+      setExportProgress(undefined)
+      setExportRange(undefined)
+    }
+  }
+
+  useEffect(() => () => exportAbortRef.current?.abort(), [])
 
   return (
     <main className="app-shell">
@@ -1036,11 +1148,13 @@ export default function App() {
                 zIndex={250}
               />
             )}
-            <Circle
-              center={[receiverLat, receiverLon]}
-              radius={maxRangeKm * 1000}
-              pathOptions={{ color: '#38bdf8', fillOpacity: 0.03, weight: 1, dashArray: '6 6' }}
-            />
+            {showReceiverRange && (
+              <Circle
+                center={[receiverLat, receiverLon]}
+                radius={maxRangeKm * 1000}
+                pathOptions={{ color: '#38bdf8', fillOpacity: 0.03, weight: 1, dashArray: '6 6' }}
+              />
+            )}
             {positioned.map((item) => (
               <AircraftMarker
                 key={item.hex}
@@ -1122,6 +1236,64 @@ export default function App() {
             <button onClick={() => mapRef.current?.setView([receiverLat, receiverLon], mapZoom)}>Receiver</button>
           </div>
 
+          <aside
+            className={`aircraft-list ${showAppMenu ? 'panel-obscured' : ''}`}
+            aria-label={`${isLive ? 'Currently detected' : 'Historical'} aircraft`}
+          >
+            <div className="aircraft-list-heading">
+              <div>
+                <span className="eyebrow">{isLive ? 'Live targets' : 'Targets at time'}</span>
+                <strong>{detectedAircraft.length} detected</strong>
+              </div>
+            </div>
+            <div className="aircraft-list-items">
+              {detectedAircraft.map((item) => {
+                const glyph = aircraftGlyph(item)
+                const identifier = item.callsign?.trim() || item.hex
+                const rotation = categoryHasHeading(item.category) ? item.heading ?? 0 : 0
+                const selected = item.hex === selectedHex
+                return (
+                  <button
+                    key={item.hex}
+                    className={`aircraft-list-item ${selected ? 'selected' : ''}`}
+                    onClick={() => targetAircraft(item)}
+                    aria-pressed={selected}
+                    aria-label={`Target ${identifier}${hasPosition(item) ? '' : ', no position available'}`}
+                    title={hasPosition(item) ? `Target ${identifier}` : `${identifier} has no position`}
+                  >
+                    <span
+                      className="aircraft-list-symbol"
+                      style={{
+                        '--marker-color': stableColor(item.hex, aircraftPalette),
+                        '--heading': `${rotation}deg`,
+                      } as CSSProperties}
+                      aria-hidden="true"
+                    >
+                      <svg
+                        viewBox={glyph.viewBox}
+                        dangerouslySetInnerHTML={{ __html: glyph.shape }}
+                      />
+                    </span>
+                    <span className="aircraft-list-identity">
+                      <strong>{identifier}</strong>
+                      <small>{identifier === item.hex ? 'ICAO' : item.hex}</small>
+                    </span>
+                    <span className="aircraft-list-data">
+                      <strong>{item.altitude === undefined ? '--' : `${number(item.altitude)} ft`}</strong>
+                      <small>{item.on_ground ? 'Ground' : hasPosition(item) ? 'Position' : 'No position'}</small>
+                    </span>
+                  </button>
+                )
+              })}
+              {detectedAircraft.length === 0 && (
+                <div className="aircraft-list-empty">
+                  <span aria-hidden="true">⌁</span>
+                  <p>{historicalLoading ? 'Loading aircraft…' : 'No aircraft detected'}</p>
+                </div>
+              )}
+            </div>
+          </aside>
+
           {!isLive && (
             <div className="historical-banner" aria-live="polite">
               <span className="historical-banner-status">
@@ -1151,7 +1323,7 @@ export default function App() {
 
             <div
               ref={timelineRulerRef}
-              className={`timeline-ruler ${isLive ? 'at-live-edge' : ''}`}
+              className={`timeline-ruler ${isLive ? 'at-live-edge' : ''} ${exportRange !== undefined ? 'selecting-export' : ''}`}
               role="slider"
               tabIndex={0}
               aria-label="Historical timeline. Drag to pan, scroll to zoom, or click to seek."
@@ -1162,6 +1334,7 @@ export default function App() {
               onPointerMove={handleTimelinePointerMove}
               onPointerUp={handleTimelinePointerUp}
               onPointerCancel={(event) => {
+                draggingExportHandleRef.current = undefined
                 timelinePointersRef.current.delete(event.pointerId)
                 timelineGestureRef.current = undefined
               }}
@@ -1179,6 +1352,30 @@ export default function App() {
                 ))}
               </div>
               <div className="timeline-rail" aria-hidden="true" />
+              {exportRange?.start !== undefined && (
+                <div
+                  className="timeline-export-range"
+                  style={{
+                    left: `${Math.min(100, Math.max(0, ((exportRange.start - timelineStart) / timelineWindow) * 100))}%`,
+                    width: `${Math.min(100, Math.max(0, (
+                      ((exportRange.end ?? exportRange.start) - exportRange.start) / timelineWindow
+                    ) * 100))}%`,
+                  }}
+                >
+                  <button
+                    className="export-range-start"
+                    data-export-handle="start"
+                    aria-label={`Drag animation start, ${formatISO8601Time(exportRange.start, true, selectedTimezone)}`}
+                  />
+                  {exportRange.end !== undefined && (
+                    <button
+                      className="export-range-end"
+                      data-export-handle="end"
+                      aria-label={`Drag animation end, ${formatISO8601Time(exportRange.end, true, selectedTimezone)}`}
+                    />
+                  )}
+                </div>
+              )}
               <div
                 className="timeline-playhead"
                 style={{ left: `${TIMELINE_CURSOR_RATIO * 100}%` }}
@@ -1221,8 +1418,60 @@ export default function App() {
                 ))}
               </select>
               <button className={isLive ? 'active-control' : ''} onClick={returnToLive}>Live</button>
+              <button
+                className={`export-control ${exportRange !== undefined ? 'selecting' : ''}`}
+                onClick={() => {
+                  if (exportProgress !== undefined) {
+                    exportAbortRef.current?.abort()
+                  } else if (exportRange === undefined) {
+                    setIsPlaying(false)
+                    setExportRange({})
+                  } else if (exportRange.start !== undefined && exportRange.end !== undefined) {
+                    void exportAnimation(exportRange.start, exportRange.end)
+                  }
+                }}
+                title={exportProgress === undefined
+                  ? exportRange?.end !== undefined
+                    ? `Record selected range at ${playbackSpeed}× playback`
+                    : 'Select an animation range on the timeline'
+                  : 'Cancel animation export'}
+              >
+                {exportProgress !== undefined
+                  ? `Cancel ${Math.round(exportProgress * 100)}%`
+                  : exportRange === undefined
+                    ? 'Export'
+                    : exportRange.start === undefined
+                      ? 'Select start'
+                      : exportRange.end === undefined
+                        ? 'Select end'
+                        : 'Record range'}
+              </button>
+              {exportRange !== undefined && exportProgress === undefined && (
+                <button
+                  className="export-cancel"
+                  onClick={() => setExportRange(undefined)}
+                  aria-label="Cancel export range selection"
+                  title="Cancel export range selection"
+                >
+                  ×
+                </button>
+              )}
             </div>
           </div>
+
+          {exportRange !== undefined && exportProgress === undefined && (
+            <div className="export-range-hint" role="status">
+              <span className="eyebrow">Export animation</span>
+              <strong>
+                {exportRange.start === undefined
+                  ? 'Click the timeline to choose the start'
+                  : exportRange.end === undefined
+                    ? `Start ${formatISO8601Time(exportRange.start, true, selectedTimezone)} · choose the end`
+                    : `${formatISO8601Time(exportRange.start, true, selectedTimezone)} — ${formatISO8601Time(exportRange.end, true, selectedTimezone)}`}
+              </strong>
+              {exportRange.end !== undefined && <small>Click Record range to create the video.</small>}
+            </div>
+          )}
 
           {showRangePicker && (
             <section className="range-picker" aria-label="Timeline range">
@@ -1476,6 +1725,14 @@ export default function App() {
                   type="checkbox"
                   checked={showAircraftIds}
                   onChange={(event) => setShowAircraftIds(event.target.checked)}
+                />
+              </label>
+              <label className="menu-toggle">
+                <span>Show receiver range</span>
+                <input
+                  type="checkbox"
+                  checked={showReceiverRange}
+                  onChange={(event) => setShowReceiverRange(event.target.checked)}
                 />
               </label>
             </section>
