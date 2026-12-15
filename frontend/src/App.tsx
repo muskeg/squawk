@@ -42,7 +42,11 @@ import {
   formatISO8601Time,
   parseISO8601,
 } from './dateTime'
-import { buildTrackSegments, type TrackCoordinate, type TrackSegment } from './trackGeometry'
+import {
+  buildTrackBridge,
+  buildTrackSegments,
+  type TrackSegment,
+} from './trackGeometry'
 import { RawTrackPolyline } from './RawTrackPolyline'
 import { categoryHasHeading } from './aircraftShapes'
 import { aircraftGlyph } from './aircraftGlyph'
@@ -934,10 +938,9 @@ export default function App() {
     : undefined
 
   const trackBridges = (segments: TrackSegment[]) =>
-    segments.slice(1).map((segment, index) => [
-      segments[index].coordinates[segments[index].coordinates.length - 1],
-      segment.coordinates[0],
-    ] as TrackCoordinate[])
+    segments.slice(1).map((segment, index) =>
+      buildTrackBridge(segments[index], segment),
+    )
 
   const enterHistory = (timestamp = timelineAt) => {
     const clamped = Math.min(timelineNow, Math.max(availableStart, timestamp))

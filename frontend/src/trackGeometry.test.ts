@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildTrackSegments, smoothTrackCoordinates } from './trackGeometry'
+import {
+  buildTrackBridge,
+  buildTrackSegments,
+  smoothTrackCoordinates,
+} from './trackGeometry'
 
 describe('buildTrackSegments', () => {
   const start = Date.parse('2026-01-01T12:00:00Z')
@@ -159,5 +163,23 @@ describe('smoothTrackCoordinates', () => {
     }
     // Midpoint of the first span curves above the straight chord (45.005)
     expect(smoothed[2][0]).toBeGreaterThan(45.005)
+  })
+})
+
+describe('buildTrackBridge', () => {
+  it('curves smoothly along entry and exit headings across a U-turn gap', () => {
+    const outbound = {
+      coordinates: [[45.55, -73.75], [45.60, -73.70]] as [number, number][],
+    }
+    const inbound = {
+      coordinates: [[45.58, -73.58], [45.53, -73.63]] as [number, number][],
+    }
+    const bridge = buildTrackBridge(outbound, inbound, 10)
+
+    expect(bridge).toHaveLength(11)
+    expect(bridge[0]).toEqual([45.60, -73.70])
+    expect(bridge[10]).toEqual([45.58, -73.58])
+    // Midpoint arcs north of the straight chord between 45.60 and 45.58
+    expect(bridge[5][0]).toBeGreaterThan(45.60)
   })
 })

@@ -156,3 +156,70 @@ export function smoothTrackCoordinates(
   }
   return smoothed
 }
+
+export function buildTrackBridge(
+  fromSegment: TrackSegment,
+  toSegment: TrackSegment,
+  steps = 20,
+): TrackCoordinate[] {
+  const fromCoords = fromSegment.coordinates
+  const toCoords = toSegment.coordinates
+  if (fromCoords.length === 0 || toCoords.length === 0) return []
+
+  const p0 = fromCoords[fromCoords.length - 1]
+  const p3 = toCoords[0]
+  if (fromCoords.length < 2 || toCoords.length < 2 || steps <= 1) {
+    return [p0, p3]
+  }
+
+  const fromPrev = fromCoords[fromCoords.length - 2]
+  const toNext = toCoords[1]
+  // Scale longitude by cos(lat) so tangent angles and handle lengths are isotropic.
+  const cosLat = Math.max(0.1, Math.cos(((p0[0] + p3[0]) / 2) * RADIANS))
+  const toPlane = (coord: TrackCoordinate): [number, number] => [coord[1] * cosLat, coord[0]]
+  const fromPlane = (x: number, y: number): TrackCoordinate => [y, x / cosLat]
+
+  const a0 = toPlane(fromPrev)
+  const a1 = toPlane(p0)
+  const b0 = toPlane(p3)
+  const b1 = toPlane(toNext)
+
+  const dx = b0[0] - a1[0]
+  const dy = b0[1] - a1[1]
+  const gapDist = Math.hypot(dx, dy)
+  if (gapDist <= MIN_KNOT_DELTA) return [p0, p3]
+
+  const normalize = (vx: number, vy: number): [number, number] | undefined => {
+    const len = Math.hypot(vx, vy)
+    return len > MIN_KNOT_DELTA ? [vx / len, vy / len] : undefined
+  }
+  const dirA = normalize(a1[0] - a0[0], a1[1] - a0[1])
+  const dirB = normalize(b1[0] - b0[0], b1[1] - b0[1])
+  if (!dirA || !dirB) return [p0, p3]
+
+  const dot = Math.max(-1, Math.min(1, dirA[0] * dirB[0] + dirA[1] * dirB[1]))
+  const handle = gapDist * (0.35 + 0.25 * (1 - dot) / 2)
+  const p1x = a1[0] + dirA[0] * handle
+  const p1y = a1[1] + dirA[1] * handle
+  const p2x = b0[0] - dirB[0] * handle
+  const p2y = b0[1] - dirB[1] * handle
+
+  const bridge: TrackCoordinate[] = [p0]
+  for (let step = 1; step < steps; step++) {
+    const t = step / steps
+    const u = 1 - t
+    const x =
+      u * u * u * a1[0] +
+      3 * u * u * t * p1x +
+      3 * u * t * t * p2x +
+      t * t * t * b0[0]
+    const y =
+      u * u * u * a1[1] +
+      3 * u * u * t * p1y +
+      3 * u * t * t * p2y +
+      t * t * t * b0[1]
+    bridge.push(fromPlane(x, y))
+  }
+  bridge.push(p3)
+  return bridge
+}
