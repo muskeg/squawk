@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: squawk
-          image: ghcr.io/muskeg/squawk:sha-46d522d58ef1e1cc362a771d11da26ccf2848b02
+          image: ghcr.io/muskeg/squawk:sha-4eef1937b8c0dc4365fc770ea47774aa086eb497
           ports:
             - name: http
               containerPort: 8080
