@@ -1,6 +1,7 @@
 import type { Aircraft, HistoryPoint } from './types'
 import { aircraftGlyph } from './aircraftGlyph'
 import { categoryHasHeading } from './aircraftShapes'
+import { signalColor } from './signal'
 
 const TILE_SIZE = 256
 const MAX_OUTPUT_WIDTH = 1920
@@ -196,6 +197,14 @@ function drawAircraft(
   if (categoryHasHeading(point.category)) context.rotate((point.heading ?? 0) * Math.PI / 180)
   if (glyph) context.drawImage(glyph, -16, -16, 32, 32)
   context.restore()
+
+  context.beginPath()
+  context.arc(position.x + 11, position.y + 11, 3.5, 0, Math.PI * 2)
+  context.fillStyle = signalColor(point.rssi)
+  context.fill()
+  context.strokeStyle = '#10150d'
+  context.lineWidth = 1.5
+  context.stroke()
 
   const callsign = point.callsign?.trim() || point.hex
   const altitude = point.altitude === undefined ? 'ALT --' : `${Math.round(point.altitude).toLocaleString()} ft`

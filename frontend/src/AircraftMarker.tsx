@@ -5,13 +5,14 @@ import { Marker, Tooltip } from 'react-leaflet'
 import type { Aircraft } from './types'
 import { categoryHasHeading } from './aircraftShapes'
 import { aircraftGlyph } from './aircraftGlyph'
-import { aircraftColor, type AircraftPalette } from './signal'
+import { aircraftColor, signalColor, type AircraftPalette } from './signal'
 import { number } from './format'
 
 function aircraftIcon(item: Aircraft, selected: boolean, palette: AircraftPalette, showId: boolean) {
   const glyph = aircraftGlyph(item)
   const rotation = categoryHasHeading(item.category) ? item.heading ?? 0 : 0
   const color = aircraftColor(item, palette)
+  const signal = signalColor(item.rssi)
   const identifier = (item.callsign?.trim() || item.hex)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -19,7 +20,7 @@ function aircraftIcon(item: Aircraft, selected: boolean, palette: AircraftPalett
     .replace(/"/g, '&quot;')
   return divIcon({
     className: 'aircraft-marker',
-    html: `<span class="aircraft-symbol ${selected ? 'selected' : ''}" style="--marker-color:${color};--heading:${rotation}deg"><svg viewBox="${glyph.viewBox}" aria-hidden="true">${glyph.shape}</svg></span>${showId ? `<span class="aircraft-id">${identifier}</span>` : ''}`,
+    html: `<span class="aircraft-symbol ${selected ? 'selected' : ''}" style="--marker-color:${color};--signal-color:${signal};--heading:${rotation}deg"><svg viewBox="${glyph.viewBox}" aria-hidden="true">${glyph.shape}</svg><i class="aircraft-signal" aria-hidden="true"></i></span>${showId ? `<span class="aircraft-id">${identifier}</span>` : ''}`,
     iconSize: selected ? [42, 42] : [36, 36],
     iconAnchor: selected ? [21, 21] : [18, 18],
   })

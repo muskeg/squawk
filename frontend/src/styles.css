@@ -82,7 +82,7 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   box-shadow: 0 2px 8px rgba(4,7,2,.24);
 }
 .aircraft-symbol {
-  display: grid; place-items: center; width: 36px; height: 36px;
+  position: relative; display: grid; place-items: center; width: 36px; height: 36px;
   filter: drop-shadow(0 2px 3px rgba(10,14,8,.82));
 }
 .aircraft-symbol svg {
@@ -94,6 +94,11 @@ button:focus-visible, select:focus-visible, input:focus-visible {
 .aircraft-symbol.selected svg {
   width: 39px; height: 39px; stroke: #f8fbf4; stroke-width: 1.05px;
   filter: drop-shadow(0 0 4px var(--marker-color));
+}
+.aircraft-signal {
+  position: absolute; right: 1px; bottom: 1px; width: 7px; height: 7px;
+  background: var(--signal-color); border: 1.5px solid #10150d; border-radius: 50%;
+  box-shadow: 0 1px 2px rgba(0,0,0,.45);
 }
 .home-marker { background: transparent; border: 0; }
 .home-marker > span {
@@ -180,7 +185,7 @@ button:focus-visible, select:focus-visible, input:focus-visible {
 .aircraft-list-item.selected {
   background: rgba(212,240,111,.08); border-color: rgba(212,240,111,.3);
 }
-.aircraft-list-symbol { display: grid; place-items: center; width: 34px; height: 34px; }
+.aircraft-list-symbol { position: relative; display: grid; place-items: center; width: 34px; height: 34px; }
 .aircraft-list-symbol svg {
   width: 29px; height: 29px; fill: var(--marker-color); stroke: #10150d; stroke-width: .8px;
   transform: rotate(var(--heading)); filter: drop-shadow(0 2px 3px rgba(10,14,8,.82));

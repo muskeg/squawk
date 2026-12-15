@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildTrackSegments } from './trackGeometry'
+import { buildTrackSegments, smoothTrackCoordinates } from './trackGeometry'
 
 describe('buildTrackSegments', () => {
   const start = Date.parse('2026-01-01T12:00:00Z')
@@ -120,5 +120,44 @@ describe('buildTrackSegments', () => {
       [45, -73],
       [45.001, -73],
     ])
+  })
+
+  it('splits reception gaps longer than 60 seconds into separate segments', () => {
+    const segments = buildTrackSegments([
+      point(0, 45),
+      point(10, 45.001),
+      point(100, 45.002),
+      point(110, 45.003),
+    ], start + 200_000, false)
+
+    expect(segments).toHaveLength(2)
+  })
+})
+
+describe('smoothTrackCoordinates', () => {
+  it('returns segments with fewer than three points unchanged', () => {
+    const twoPoints: [number, number][] = [[45, -73], [45.01, -72.99]]
+    expect(smoothTrackCoordinates(twoPoints)).toEqual(twoPoints)
+  })
+
+  it('interpolates smooth intermediate points while preserving raw vertices', () => {
+    const raw: [number, number][] = [
+      [45.0, -73.1],
+      [45.01, -73.05],
+      [45.0, -73.0],
+    ]
+    const smoothed = smoothTrackCoordinates(raw, 4)
+
+    // 2 spans * 4 subdivisions + 1 endpoint = 9 points
+    expect(smoothed).toHaveLength(9)
+    expect(smoothed[0]).toEqual(raw[0])
+    expect(smoothed[4]).toEqual(raw[1])
+    expect(smoothed[8]).toEqual(raw[2])
+    for (const [lat, lon] of smoothed) {
+      expect(Number.isFinite(lat)).toBe(true)
+      expect(Number.isFinite(lon)).toBe(true)
+    }
+    // Midpoint of the first span curves above the straight chord (45.005)
+    expect(smoothed[2][0]).toBeGreaterThan(45.005)
   })
 })

@@ -838,6 +838,60 @@ export default function App() {
     return () => controller.abort()
   }, [showAllPaths, positionedIds, historyQueryStart, historyQueryEnd])
 
+  useEffect(() => {
+    if (!isLive || liveAircraft.length === 0) return
+
+    if (selectedHex) {
+      const selectedLive = liveAircraft.find((item) => item.hex === selectedHex)
+      if (selectedLive && hasPosition(selectedLive)) {
+        const liveTimestamp = Date.parse(selectedLive.seen_at)
+        if (Number.isFinite(liveTimestamp)) {
+          setHistory((previous) => {
+            const last = previous[previous.length - 1]
+            const lastTimestamp = last ? Date.parse(last.seen_at) : -Infinity
+            if (liveTimestamp <= lastTimestamp) return previous
+            if (
+              last &&
+              last.latitude === selectedLive.latitude &&
+              last.longitude === selectedLive.longitude
+            ) {
+              return previous
+            }
+            const next = [...previous, selectedLive]
+            return next.length > 5000 ? next.slice(next.length - 5000) : next
+          })
+        }
+      }
+    }
+
+    if (showAllPaths) {
+      setAllPaths((previous) => {
+        let changed = false
+        const next: Record<string, HistoryPoint[]> = { ...previous }
+        for (const item of liveAircraft) {
+          if (!hasPosition(item)) continue
+          const liveTimestamp = Date.parse(item.seen_at)
+          if (!Number.isFinite(liveTimestamp)) continue
+          const existing = next[item.hex] ?? []
+          const last = existing[existing.length - 1]
+          const lastTimestamp = last ? Date.parse(last.seen_at) : -Infinity
+          if (liveTimestamp <= lastTimestamp) continue
+          if (
+            last &&
+            last.latitude === item.latitude &&
+            last.longitude === item.longitude
+          ) {
+            continue
+          }
+          const updated = [...existing, item]
+          next[item.hex] = updated.length > 2500 ? updated.slice(updated.length - 2500) : updated
+          changed = true
+        }
+        return changed ? next : previous
+      })
+    }
+  }, [isLive, liveAircraft, selectedHex, showAllPaths])
+
   const visiblePaths = useMemo(() => {
     const result: Record<string, TrackSegment[]> = {}
     if (!showAllPaths) return result
@@ -1042,8 +1096,8 @@ export default function App() {
               <Polygon
                 positions={coveragePositions}
                 pathOptions={{
-                  color: signalColor(coverageAverageRssi, aircraftPalette),
-                  fillColor: signalColor(coverageAverageRssi, aircraftPalette),
+                  color: signalColor(coverageAverageRssi),
+                  fillColor: signalColor(coverageAverageRssi),
                   fillOpacity: 0.055,
                   opacity: 0.48,
                   weight: 1.5,
@@ -1098,12 +1152,12 @@ export default function App() {
                 onSelect={selectAircraft}
               />
             ))}
-            {selectedHex && selectedTrackSegments.map((track, index) => (
+            {selected && selectedTrackSegments.map((track, index) => (
               <RawTrackPolyline
                 key={`selected-track-${index}`}
                 segment={track}
                 pathOptions={{
-                  color: signalColor(selected?.rssi, aircraftPalette),
+                  color: aircraftColor(selected, aircraftPalette),
                   weight: 3,
                   opacity: 0.9,
                   lineCap: 'round',
@@ -1111,13 +1165,13 @@ export default function App() {
                 }}
               />
             ))}
-            {selectedHex && trackBridges(selectedTrackSegments).map((bridge, index) => (
+            {selected && trackBridges(selectedTrackSegments).map((bridge, index) => (
               <Polyline
                 key={`selected-gap-${index}`}
                 positions={bridge}
                 smoothFactor={0}
                 pathOptions={{
-                  color: signalColor(selected?.rssi, aircraftPalette),
+                  color: aircraftColor(selected, aircraftPalette),
                   weight: 2,
                   opacity: 0.42,
                   dashArray: '3 7',
@@ -1168,10 +1222,10 @@ export default function App() {
             <button onClick={fitAircraft} disabled={positioned.length === 0}>Fit aircraft</button>
             <button onClick={() => mapRef.current?.setView([receiverLat, receiverLon], mapZoom)}>Home</button>
           </div>
-          <div className="signal-legend" aria-label="Aircraft RSSI color legend">
+          <div className="signal-legend" aria-label="Aircraft RSSI signal indicator legend">
             <span>Signal</span>
             {[-30, -24, -18, -10, -3].map((rssi) => (
-              <i key={rssi} style={{ background: signalColor(rssi, aircraftPalette) }} />
+              <i key={rssi} style={{ background: signalColor(rssi) }} />
             ))}
             <small>weak → strong</small>
           </div>
@@ -1205,6 +1259,7 @@ export default function App() {
                       className="aircraft-list-symbol"
                       style={{
                         '--marker-color': aircraftColor(item, aircraftPalette),
+                        '--signal-color': signalColor(item.rssi),
                         '--heading': `${rotation}deg`,
                       } as CSSProperties}
                       aria-hidden="true"
@@ -1213,6 +1268,7 @@ export default function App() {
                         viewBox={glyph.viewBox}
                         dangerouslySetInnerHTML={{ __html: glyph.shape }}
                       />
+                      <i className="aircraft-signal" aria-hidden="true" />
                     </span>
                     <span className="aircraft-list-identity">
                       <strong>{identifier}</strong>

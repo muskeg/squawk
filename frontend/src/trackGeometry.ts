@@ -11,8 +11,10 @@ type TrackPoint = {
 
 const EARTH_RADIUS_KM = 6371
 const RADIANS = Math.PI / 180
-const MAX_GAP_SECONDS = 10 * 60
+const MAX_GAP_SECONDS = 60
 const TELEPORT_DISTANCE_KM = 5
+const DEFAULT_SPLINE_SUBDIVISIONS = 6
+const MIN_KNOT_DELTA = 1e-6
 
 export function distanceKm(a: TrackCoordinate, b: TrackCoordinate) {
   const latitudeDelta = (b[0] - a[0]) * RADIANS
@@ -84,4 +86,73 @@ export function buildTrackSegments(
   }
   finishSegment()
   return segments
+}
+
+function catmullRomKnotInterval(a: TrackCoordinate, b: TrackCoordinate) {
+  const distanceSquared = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2
+  // Centripetal parameterization (alpha = 0.5 -> distance^0.25) avoids cusps and overshoot.
+  return Math.max(MIN_KNOT_DELTA, distanceSquared ** 0.25)
+}
+
+function interpolateCatmullRom(
+  p0: TrackCoordinate,
+  p1: TrackCoordinate,
+  p2: TrackCoordinate,
+  p3: TrackCoordinate,
+  t: number,
+  t0: number,
+  t1: number,
+  t2: number,
+  t3: number,
+): TrackCoordinate {
+  const lerpPoint = (
+    a: TrackCoordinate,
+    b: TrackCoordinate,
+    ta: number,
+    tb: number,
+  ): TrackCoordinate => {
+    const span = tb - ta
+    if (span <= MIN_KNOT_DELTA) return a
+    const w1 = (tb - t) / span
+    const w2 = (t - ta) / span
+    return [a[0] * w1 + b[0] * w2, a[1] * w1 + b[1] * w2]
+  }
+
+  const a1 = lerpPoint(p0, p1, t0, t1)
+  const a2 = lerpPoint(p1, p2, t1, t2)
+  const a3 = lerpPoint(p2, p3, t2, t3)
+  const b1 = lerpPoint(a1, a2, t0, t2)
+  const b2 = lerpPoint(a2, a3, t1, t3)
+  return lerpPoint(b1, b2, t1, t2)
+}
+
+export function smoothTrackCoordinates(
+  coordinates: TrackCoordinate[],
+  subdivisions = DEFAULT_SPLINE_SUBDIVISIONS,
+): TrackCoordinate[] {
+  if (coordinates.length < 3 || subdivisions <= 1) return coordinates
+
+  const smoothed: TrackCoordinate[] = [coordinates[0]]
+  for (let index = 0; index < coordinates.length - 1; index++) {
+    const p1 = coordinates[index]
+    const p2 = coordinates[index + 1]
+    const p0: TrackCoordinate = index === 0
+      ? [2 * p1[0] - p2[0], 2 * p1[1] - p2[1]]
+      : coordinates[index - 1]
+    const p3: TrackCoordinate = index === coordinates.length - 2
+      ? [2 * p2[0] - p1[0], 2 * p2[1] - p1[1]]
+      : coordinates[index + 2]
+
+    const t0 = 0
+    const t1 = t0 + catmullRomKnotInterval(p0, p1)
+    const t2 = t1 + catmullRomKnotInterval(p1, p2)
+    const t3 = t2 + catmullRomKnotInterval(p2, p3)
+
+    for (let step = 1; step < subdivisions; step++) {
+      const t = t1 + ((t2 - t1) * step) / subdivisions
+      smoothed.push(interpolateCatmullRom(p0, p1, p2, p3, t, t0, t1, t2, t3))
+    }
+    smoothed.push(p2)
+  }
+  return smoothed
 }
