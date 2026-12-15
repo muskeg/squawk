@@ -45,6 +45,7 @@ type Aircraft struct {
 	PositionSeenAt       time.Time `json:"position_seen_at,omitempty"`
 	PositionSource       string    `json:"position_source,omitempty"`
 	RSSI                 *float64  `json:"rssi,omitempty"`
+	HasGlobalPosition    bool      `json:"-"`
 	LastStoredAt         time.Time `json:"-"`
 	EvenCPRLat           *float64  `json:"-"`
 	EvenCPRLon           *float64  `json:"-"`
@@ -319,6 +320,7 @@ func (t *Tracker) ProcessWithSignal(msg []byte, rawSignal byte, hasSignal bool, 
 		aircraft.PositionSeenAt = now
 		aircraft.PositionSource = source
 		aircraft.LastPositionAt = now
+		aircraft.HasGlobalPosition = aircraft.HasGlobalPosition || source == "global"
 		t.noteCoverage(aircraft, lat, lon)
 	}
 	shouldStore := aircraft.LastStoredAt.IsZero() || now.Sub(aircraft.LastStoredAt) >= time.Second
@@ -367,7 +369,7 @@ func beastRSSI(raw byte) float64 {
 }
 
 func (t *Tracker) noteCoverage(aircraft *Aircraft, latitude, longitude float64) {
-	if !t.hasReference {
+	if !t.hasReference || !aircraft.HasGlobalPosition {
 		return
 	}
 	distance := haversineKm(t.receiverLat, t.receiverLon, latitude, longitude)

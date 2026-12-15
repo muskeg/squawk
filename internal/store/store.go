@@ -59,11 +59,6 @@ type Store struct {
 	closing          bool
 	closeOnce        sync.Once
 	closeErr         error
-	receiverStatsMu  sync.Mutex
-	receiverLat      float64
-	receiverLon      float64
-	maxDistanceKm    float64
-	maxDistanceKnown bool
 }
 
 func Open(path string) (*Store, error) {
@@ -681,26 +676,66 @@ func (s *Store) Bounds() (time.Time, time.Time, error) {
 }
 
 func (s *Store) MaxDistanceFrom(latitude, longitude float64) (float64, error) {
-	s.receiverStatsMu.Lock()
-	defer s.receiverStatsMu.Unlock()
-	if s.maxDistanceKnown && s.receiverLat == latitude && s.receiverLon == longitude {
-		return s.maxDistanceKm, nil
-	}
-
 	rows, err := s.db.Query(`
-		SELECT latitude, longitude
+		SELECT hex, latitude, longitude, position_source, seen_at
 		FROM observations
-		WHERE latitude IS NOT NULL AND longitude IS NOT NULL`)
+		WHERE latitude IS NOT NULL AND longitude IS NOT NULL
+		ORDER BY hex, seen_at, id`)
 	if err != nil {
 		return 0, err
 	}
 	defer rows.Close()
 
+	type trackPosition struct {
+		latitude  float64
+		longitude float64
+		seenAt    time.Time
+		confirmed bool
+	}
+	const maxPositionSpeedKmh = 1200.0
+	lastByAircraft := make(map[string]trackPosition)
 	maxDistance := 0.0
 	for rows.Next() {
+		var hexCode string
+		var positionSource sql.NullString
+		var seenAtValue string
 		var aircraftLatitude, aircraftLongitude float64
-		if err := rows.Scan(&aircraftLatitude, &aircraftLongitude); err != nil {
+		if err := rows.Scan(
+			&hexCode,
+			&aircraftLatitude,
+			&aircraftLongitude,
+			&positionSource,
+			&seenAtValue,
+		); err != nil {
 			return 0, err
+		}
+		seenAt, err := time.Parse(time.RFC3339Nano, seenAtValue)
+		if err != nil {
+			return 0, fmt.Errorf("parse observation time %q: %w", seenAtValue, err)
+		}
+		previous, hasPrevious := lastByAircraft[hexCode]
+		confirmed := positionSource.Valid && positionSource.String == "global"
+		if hasPrevious && previous.confirmed {
+			elapsed := seenAt.Sub(previous.seenAt).Hours()
+			movement := haversineKm(
+				previous.latitude,
+				previous.longitude,
+				aircraftLatitude,
+				aircraftLongitude,
+			)
+			if elapsed <= 0 || movement/elapsed > maxPositionSpeedKmh {
+				continue
+			}
+			confirmed = true
+		}
+		lastByAircraft[hexCode] = trackPosition{
+			latitude:  aircraftLatitude,
+			longitude: aircraftLongitude,
+			seenAt:    seenAt,
+			confirmed: confirmed,
+		}
+		if !confirmed {
+			continue
 		}
 		distance := haversineKm(latitude, longitude, aircraftLatitude, aircraftLongitude)
 		if distance > maxDistance {
@@ -710,10 +745,6 @@ func (s *Store) MaxDistanceFrom(latitude, longitude float64) (float64, error) {
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
-	s.receiverLat = latitude
-	s.receiverLon = longitude
-	s.maxDistanceKm = maxDistance
-	s.maxDistanceKnown = true
 	return maxDistance, nil
 }
 

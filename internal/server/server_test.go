@@ -175,10 +175,11 @@ func TestReceiverUsesMaximumDistanceFromStoredHistory(t *testing.T) {
 
 	latitude, longitude := 45.9, -73.3
 	if err := st.InsertObservation(store.Observation{
-		Hex:       "ABC123",
-		Latitude:  &latitude,
-		Longitude: &longitude,
-		SeenAt:    time.Now().UTC(),
+		Hex:            "ABC123",
+		Latitude:       &latitude,
+		Longitude:      &longitude,
+		PositionSource: "global",
+		SeenAt:         time.Now().UTC(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -199,5 +200,49 @@ func TestReceiverUsesMaximumDistanceFromStoredHistory(t *testing.T) {
 	}
 	if payload.MaxDistanceKm < 45 || payload.MaxDistanceKm > 50 {
 		t.Fatalf("max distance = %f, want stored distance near 47 km", payload.MaxDistanceKm)
+	}
+}
+
+func TestReceiverIgnoresIncoherentStoredPositionJump(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	coordinates := [][2]float64{
+		{45.6, -73.5},
+		{49.7, -73.5},
+		{45.61, -73.5},
+	}
+	now := time.Now().UTC()
+	for index, coordinate := range coordinates {
+		latitude, longitude := coordinate[0], coordinate[1]
+		if err := st.InsertObservation(store.Observation{
+			Hex:       "BAD123",
+			Latitude:  &latitude,
+			Longitude: &longitude,
+			SeenAt:    now.Add(time.Duration(index) * time.Second),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := New(adsb.NewTracker(), st, Config{
+		ReceiverLat: 45.5,
+		ReceiverLon: -73.5,
+	})
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(
+		response,
+		httptest.NewRequest(http.MethodGet, "/api/receiver", nil),
+	)
+	var payload struct {
+		MaxDistanceKm float64 `json:"max_distance_km"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.MaxDistanceKm > 15 {
+		t.Fatalf("max distance = %f, want incoherent jump ignored", payload.MaxDistanceKm)
 	}
 }

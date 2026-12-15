@@ -40,6 +40,76 @@ func TestInsertAndHistory(t *testing.T) {
 	}
 }
 
+func TestMaxDistanceIgnoresUnconfirmedPositionJump(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	now := time.Now().UTC()
+	nearLatitude, nearLongitude := 45.8, -73.3
+	outlierLatitude, outlierLongitude := 42.8, -69.6
+	for _, observation := range []Observation{
+		{
+			Hex:            "VALID1",
+			Latitude:       &nearLatitude,
+			Longitude:      &nearLongitude,
+			PositionSource: "global",
+			SeenAt:         now,
+		},
+		{
+			Hex:            "BAD123",
+			Latitude:       &outlierLatitude,
+			Longitude:      &outlierLongitude,
+			PositionSource: "local",
+			SeenAt:         now,
+		},
+	} {
+		if err := st.InsertObservation(observation); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	distance, err := st.MaxDistanceFrom(45.5, -73.5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if distance > 50 {
+		t.Fatalf("max distance = %f, want isolated local position ignored", distance)
+	}
+	if distance < 30 {
+		t.Fatalf("max distance = %f, want confirmed position retained", distance)
+	}
+}
+
+func TestMaxDistanceDoesNotCapConfirmedReception(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	latitude, longitude := 46.3, -72.6
+	if err := st.InsertObservation(Observation{
+		Hex:            "FAR123",
+		Latitude:       &latitude,
+		Longitude:      &longitude,
+		PositionSource: "global",
+		SeenAt:         time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	distance, err := st.MaxDistanceFrom(45.5, -73.5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if distance < 110 {
+		t.Fatalf("max distance = %f, want confirmed long-range reception retained", distance)
+	}
+}
+
 func TestHistoryNormalizesObservationTimesToUTC(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
