@@ -692,7 +692,6 @@ func (s *Store) MaxDistanceFrom(latitude, longitude float64) (float64, error) {
 		seenAt    time.Time
 		confirmed bool
 	}
-	const maxPositionSpeedKmh = 1200.0
 	lastByAircraft := make(map[string]trackPosition)
 	maxDistance := 0.0
 	for rows.Next() {
@@ -723,7 +722,7 @@ func (s *Store) MaxDistanceFrom(latitude, longitude float64) (float64, error) {
 				aircraftLatitude,
 				aircraftLongitude,
 			)
-			if elapsed <= 0 || movement/elapsed > maxPositionSpeedKmh {
+			if elapsed <= 0 || movement/elapsed > MaxPositionSpeedKmh {
 				continue
 			}
 			confirmed = true
@@ -747,6 +746,9 @@ func (s *Store) MaxDistanceFrom(latitude, longitude float64) (float64, error) {
 	}
 	return maxDistance, nil
 }
+
+// MaxPositionSpeedKmh is the fastest movement between two positions considered physically plausible.
+const MaxPositionSpeedKmh = 1200.0
 
 func haversineKm(lat1, lon1, lat2, lon2 float64) float64 {
 	const earthRadiusKm = 6371.0

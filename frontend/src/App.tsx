@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   CSSProperties,
   KeyboardEvent as ReactKeyboardEvent,
@@ -7,6 +7,23 @@ import type {
 import { divIcon } from 'leaflet'
 import type { Map as LeafletMap } from 'leaflet'
 import { Circle, MapContainer, Marker, Polygon, Polyline, Popup, TileLayer, Tooltip } from 'react-leaflet'
+
+import { AircraftMarker } from './AircraftMarker'
+import {
+  LOCAL_TIMEZONE,
+  browserTimezone,
+  categoryName,
+  fetchJSON,
+  formatBytes,
+  hasPosition,
+  isValidTimezone,
+  mapLabelUrl,
+  mapThemes,
+  number,
+  parseTimestamp,
+  timezoneOptions,
+  type MapTheme,
+} from './format'
 
 import type {
   Aircraft,
@@ -61,75 +78,6 @@ const TIMELINE_INTERVALS = [
   24 * HOUR_MS,
 ]
 
-const LOCAL_TIMEZONE = 'local'
-const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
-const supportedTimezones = (() => {
-  const supportedValuesOf = (
-    Intl as typeof Intl & {
-      supportedValuesOf?: (key: 'timeZone') => string[]
-    }
-  ).supportedValuesOf
-  if (!supportedValuesOf) {
-    return [
-      'America/Chicago',
-      'America/Denver',
-      'America/Los_Angeles',
-      'America/New_York',
-      'America/Toronto',
-      'America/Vancouver',
-      'Asia/Kolkata',
-      'Asia/Tokyo',
-      'Australia/Sydney',
-      'Europe/Berlin',
-      'Europe/London',
-      'Europe/Paris',
-    ]
-  }
-  return supportedValuesOf('timeZone')
-})()
-const timezoneOptions = Array.from(new Set(['UTC', browserTimezone, ...supportedTimezones]))
-  .filter(Boolean)
-  .sort((left, right) => left.localeCompare(right))
-
-function isValidTimezone(timeZone: string) {
-  if (timeZone === LOCAL_TIMEZONE) return true
-  try {
-    new Intl.DateTimeFormat('en', { timeZone }).format()
-    return true
-  } catch {
-    return false
-  }
-}
-
-const number = (value: number | undefined, digits = 0) =>
-  value === undefined ? '--' : value.toFixed(digits)
-
-const hasPosition = (
-  item: Aircraft,
-): item is Aircraft & { latitude: number; longitude: number } =>
-  typeof item.latitude === 'number' && typeof item.longitude === 'number'
-
-async function fetchJSON<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(url, { signal })
-  if (!response.ok) {
-    throw new Error(`${response.status} ${response.statusText}`)
-  }
-  return response.json() as Promise<T>
-}
-
-function formatBytes(bytes: number) {
-  if (bytes <= 0) return '0 B'
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
-  const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
-  return `${(bytes / 1024 ** exponent).toFixed(exponent === 0 ? 0 : 1)} ${units[exponent]}`
-}
-
-function parseTimestamp(value?: string) {
-  if (!value) return undefined
-  const timestamp = parseISO8601(value)
-  return timestamp !== undefined && timestamp > 0 ? timestamp : undefined
-}
-
 type TimelinePointer = { x: number; y: number }
 type TimelineGesture =
   | {
@@ -149,129 +97,6 @@ type TimelineGesture =
     start: number
     end: number
   }
-
-const categoryNames: Record<number, string> = {
-  8: 'D0 · Reserved',
-  16: 'C0 · Surface, no category',
-  17: 'C1 · Emergency vehicle',
-  18: 'C2 · Service vehicle',
-  19: 'C3 · Point obstacle',
-  20: 'C4 · Cluster obstacle',
-  21: 'C5 · Line obstacle',
-  24: 'B0 · No category',
-  25: 'B1 · Glider / sailplane',
-  26: 'B2 · Lighter-than-air',
-  27: 'B3 · Parachutist',
-  28: 'B4 · Ultralight',
-  29: 'B5 · Unmanned aircraft',
-  30: 'B6 · Space vehicle',
-  32: 'A0 · No category',
-  33: 'A1 · Light airplane',
-  34: 'A2 · Small airplane',
-  35: 'A3 · Large airplane',
-  36: 'A4 · High-vortex large airplane',
-  37: 'A5 · Heavy airplane',
-  38: 'A6 · High-performance airplane',
-  39: 'A7 · Rotorcraft',
-}
-
-function categoryName(category?: number) {
-  if (!category) return 'Unknown'
-  return categoryNames[category] ?? `Emitter category ${category}`
-}
-
-type MapTheme = 'monochrome' | 'midnight' | 'standard'
-
-const mapThemes: Record<MapTheme, { url: string; attribution: string }> = {
-  monochrome: {
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-    attribution: 'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, USGS, NGA, EPA, USDA',
-  },
-  midnight: {
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-    attribution: 'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, USGS, NGA, EPA, USDA',
-  },
-  standard: {
-    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-    attribution: '&copy; OpenStreetMap contributors',
-  },
-}
-
-const mapLabelUrl =
-  'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}'
-
-function aircraftIcon(item: Aircraft, selected: boolean, palette: AircraftPalette, showId: boolean) {
-  const glyph = aircraftGlyph(item)
-  const rotation = categoryHasHeading(item.category) ? item.heading ?? 0 : 0
-  const color = aircraftColor(item, palette)
-  const identifier = (item.callsign?.trim() || item.hex)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-  return divIcon({
-    className: 'aircraft-marker',
-    html: `<span class="aircraft-symbol ${selected ? 'selected' : ''}" style="--marker-color:${color};--heading:${rotation}deg"><svg viewBox="${glyph.viewBox}" aria-hidden="true">${glyph.shape}</svg></span>${showId ? `<span class="aircraft-id">${identifier}</span>` : ''}`,
-    iconSize: selected ? [42, 42] : [36, 36],
-    iconAnchor: selected ? [21, 21] : [18, 18],
-  })
-}
-
-type AircraftMarkerProps = {
-  item: Aircraft & { latitude: number; longitude: number }
-  palette: AircraftPalette
-  selected: boolean
-  showId: boolean
-  onSelect: (hex: string) => void
-}
-
-const AircraftMarker = memo(function AircraftMarker({
-  item,
-  palette,
-  selected,
-  showId,
-  onSelect,
-}: AircraftMarkerProps) {
-  const icon = useMemo(
-    () => aircraftIcon(item, selected, palette, showId),
-    [item, palette, selected, showId],
-  )
-  const eventHandlers = useMemo(
-    () => ({ click: () => onSelect(item.hex) }),
-    [item.hex, onSelect],
-  )
-
-  return (
-    <Marker
-      position={[item.latitude, item.longitude]}
-      icon={icon}
-      title={item.callsign?.trim() || item.hex}
-      eventHandlers={eventHandlers}
-    >
-      <Tooltip>
-        <strong>{item.callsign?.trim() || item.hex}</strong>
-        <br />
-        {item.altitude !== undefined ? `${number(item.altitude)} ft` : 'Altitude --'}
-        <br />
-        {item.rssi === undefined ? 'RSSI --' : `${item.rssi.toFixed(1)} dBFS`}
-      </Tooltip>
-    </Marker>
-  )
-}, (previous, next) =>
-  previous.item.hex === next.item.hex &&
-  previous.item.latitude === next.item.latitude &&
-  previous.item.longitude === next.item.longitude &&
-  previous.item.heading === next.item.heading &&
-  previous.item.category === next.item.category &&
-  previous.item.callsign === next.item.callsign &&
-  previous.item.altitude === next.item.altitude &&
-  previous.item.rssi === next.item.rssi &&
-  previous.item.on_ground === next.item.on_ground &&
-  previous.palette === next.palette &&
-  previous.selected === next.selected &&
-  previous.showId === next.showId &&
-  previous.onSelect === next.onSelect,
-)
 
 export default function App() {
   const [liveAircraft, setLiveAircraft] = useState<Aircraft[]>([])

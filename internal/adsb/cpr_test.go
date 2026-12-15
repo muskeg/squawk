@@ -151,6 +151,30 @@ func TestPositionPlausibleRejectsImplausibleSpeed(t *testing.T) {
 	}
 }
 
+func TestPositionPlausibleUsesReportedSpeed(t *testing.T) {
+	start := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	slow := 250.0
+	aircraft := &Aircraft{
+		Latitude:       float64Pointer(45.0),
+		Longitude:      float64Pointer(-73.0),
+		LastPositionAt: start,
+		Speed:          &slow,
+	}
+	tracker := NewTracker()
+
+	// ~5.5 km in 10 s is 2000 km/h: rejected for a 250 km/h aircraft.
+	if tracker.positionPlausible(aircraft, 45.05, -73.0, start.Add(10*time.Second)) {
+		t.Fatal("accepted a jump far beyond the reported speed")
+	}
+	if !tracker.positionPlausible(aircraft, 45.01, -73.0, start.Add(10*time.Second)) {
+		t.Fatal("rejected movement consistent with the reported speed")
+	}
+	aircraft.OnGround = true
+	if tracker.positionPlausible(aircraft, 45.02, -73.0, start.Add(10*time.Second)) {
+		t.Fatal("accepted a ground jump above the taxi speed bound")
+	}
+}
+
 func encodeCPR(latitude, longitude float64, format int) (float64, float64) {
 	dLatitude := 360.0 / float64(60-format)
 	latitudeFraction := positiveMod(latitude/dLatitude, 1)

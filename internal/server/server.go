@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/muskeg/squawk/internal/adsb"
@@ -29,6 +30,26 @@ type Server struct {
 	tracker *adsb.Tracker
 	store   *store.Store
 	config  Config
+
+	rangeMu         sync.Mutex
+	rangeKm         float64
+	rangeMeasuredAt time.Time
+}
+
+const storedRangeTTL = 5 * time.Minute
+
+func (s *Server) storedMaxDistance() (float64, error) {
+	s.rangeMu.Lock()
+	defer s.rangeMu.Unlock()
+	if !s.rangeMeasuredAt.IsZero() && time.Since(s.rangeMeasuredAt) < storedRangeTTL {
+		return s.rangeKm, nil
+	}
+	value, err := s.store.MaxDistanceFrom(s.config.ReceiverLat, s.config.ReceiverLon)
+	if err != nil {
+		return s.rangeKm, err
+	}
+	s.rangeKm, s.rangeMeasuredAt = value, time.Now()
+	return value, nil
 }
 
 func New(tracker *adsb.Tracker, st *store.Store, config Config) http.Handler {
@@ -54,7 +75,7 @@ func (s *Server) receiver(w http.ResponseWriter, r *http.Request) {
 	}
 	stats := s.tracker.ReceiverStats()
 	maxDistanceKm := stats.MaxDistanceKm
-	storedMaxDistanceKm, err := s.store.MaxDistanceFrom(s.config.ReceiverLat, s.config.ReceiverLon)
+	storedMaxDistanceKm, err := s.storedMaxDistance()
 	if err != nil {
 		log.Printf("measure stored receiver range: %v", err)
 	} else if storedMaxDistanceKm > maxDistanceKm {

@@ -11,8 +11,14 @@ import (
 	"github.com/muskeg/squawk/internal/store"
 )
 
-const maxPositionSpeedKmh = 1200.0
 const coverageSectors = 36
+const (
+	reanchorAfter       = 3
+	maxGroundSpeedKmh   = 100.0
+	minAirSpeedBoundKmh = 300.0
+	speedMargin         = 1.5
+	positionToleranceKm = 1.0
+)
 
 type Aircraft struct {
 	Hex                  string    `json:"hex"`
@@ -54,6 +60,9 @@ type Aircraft struct {
 	EvenCPRAt            time.Time `json:"-"`
 	OddCPRAt             time.Time `json:"-"`
 	LastPositionAt       time.Time `json:"-"`
+	RejectedLat          float64   `json:"-"`
+	RejectedLon          float64   `json:"-"`
+	RejectedCount        int       `json:"-"`
 }
 
 type Tracker struct {
@@ -205,7 +214,8 @@ func (t *Tracker) Prune(ctx context.Context, staleAfter time.Duration) {
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-ticker.C:
+		case <-ticker.C:
+			now := time.Now().UTC()
 			t.mu.Lock()
 			for hexCode, aircraft := range t.aircraft {
 				if now.Sub(aircraft.SeenAt) > staleAfter {
@@ -229,12 +239,10 @@ func (t *Tracker) ProcessWithSignal(msg []byte, rawSignal byte, hasSignal bool, 
 	if !ok {
 		return
 	}
-	t.mu.Lock()
-	t.modeSFrames++
-	t.mu.Unlock()
 	now := time.Now().UTC()
 
 	t.mu.Lock()
+	t.modeSFrames++
 	aircraft := t.aircraft[decoded.Hex]
 	if aircraft == nil {
 		aircraft = &Aircraft{Hex: decoded.Hex}
@@ -445,7 +453,24 @@ func (t *Tracker) decodePosition(aircraft *Aircraft, decoded Decoded, now time.T
 		evenIsNewer := aircraft.EvenCPRAt.After(aircraft.OddCPRAt)
 		globalLat, globalLon, globalOK = decodeGlobal(*aircraft.EvenCPRLat, *aircraft.EvenCPRLon,
 			*aircraft.OddCPRLat, *aircraft.OddCPRLon, evenIsNewer)
-		globalOK = globalOK && t.positionPlausible(aircraft, globalLat, globalLon, now)
+		if globalOK && !t.positionPlausible(aircraft, globalLat, globalLon, now) {
+			// A first bad fix would otherwise reject every correct position until
+			// the speed window opens. Re-anchor on repeated consistent global fixes.
+			if aircraft.RejectedCount > 0 && haversineKm(aircraft.RejectedLat, aircraft.RejectedLon, globalLat, globalLon) <= 5 {
+				aircraft.RejectedCount++
+			} else {
+				aircraft.RejectedCount = 1
+			}
+			aircraft.RejectedLat, aircraft.RejectedLon = globalLat, globalLon
+			if aircraft.RejectedCount >= reanchorAfter {
+				aircraft.Latitude, aircraft.Longitude = nil, nil
+				aircraft.RejectedCount = 0
+			} else {
+				globalOK = false
+			}
+		} else if globalOK {
+			aircraft.RejectedCount = 0
+		}
 	}
 
 	if globalOK && (!localOK || haversineKm(globalLat, globalLon, localLat, localLon) <= 5) {
@@ -469,7 +494,19 @@ func (t *Tracker) positionPlausible(aircraft *Aircraft, latitude, longitude floa
 	if elapsed <= 0 {
 		return distance == 0
 	}
-	return distance/elapsed.Hours() <= maxPositionSpeedKmh
+	return distance <= maxPositionSpeed(aircraft)*elapsed.Hours()+positionToleranceKm
+}
+
+// maxPositionSpeed bounds plausible movement using the aircraft's own reported
+// ground speed (km/h) when known, falling back to the global limit.
+func maxPositionSpeed(aircraft *Aircraft) float64 {
+	if aircraft.OnGround {
+		return maxGroundSpeedKmh
+	}
+	if aircraft.Speed == nil || *aircraft.Speed <= 0 {
+		return store.MaxPositionSpeedKmh
+	}
+	return math.Min(store.MaxPositionSpeedKmh, math.Max(minAirSpeedBoundKmh, *aircraft.Speed*speedMargin))
 }
 
 func (t *Tracker) TrackCount() int {
