@@ -53,13 +53,20 @@ func (s *Server) receiver(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stats := s.tracker.ReceiverStats()
+	maxDistanceKm := stats.MaxDistanceKm
+	storedMaxDistanceKm, err := s.store.MaxDistanceFrom(s.config.ReceiverLat, s.config.ReceiverLon)
+	if err != nil {
+		log.Printf("measure stored receiver range: %v", err)
+	} else if storedMaxDistanceKm > maxDistanceKm {
+		maxDistanceKm = storedMaxDistanceKm
+	}
 	writeJSON(w, map[string]any{
 		"latitude":          s.config.ReceiverLat,
 		"longitude":         s.config.ReceiverLon,
 		"host":              s.config.BeastHost,
 		"port":              s.config.BeastPort,
 		"max_range_km":      s.config.MaxRangeKm,
-		"max_distance_km":   stats.MaxDistanceKm,
+		"max_distance_km":   maxDistanceKm,
 		"messages":          stats.Feed.ModeSFrames,
 		"frames":            stats.Feed.Frames,
 		"feed":              stats.Feed,

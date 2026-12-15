@@ -97,11 +97,11 @@ button:focus-visible, select:focus-visible, input:focus-visible {
 }
 .home-marker { background: transparent; border: 0; }
 .home-marker > span {
-  display: grid; place-items: center; width: 36px; height: 36px;
-  color: #10150d; background: var(--accent); border: 3px solid rgba(244,248,237,.92);
-  border-radius: 50%; box-shadow: 0 3px 12px rgba(5,8,3,.58), 0 0 0 5px rgba(212,240,111,.16);
+  display: grid; place-items: center; width: 24px; height: 24px;
+  color: #dce7cc; background: rgba(22,28,19,.78); border: 1px solid rgba(228,238,217,.68);
+  border-radius: 50%; box-shadow: 0 2px 7px rgba(5,8,3,.5);
 }
-.home-marker svg { width: 19px; height: 19px; fill: currentColor; }
+.home-marker svg { width: 13px; height: 13px; fill: currentColor; }
 .signal-legend {
   position: absolute; z-index: 600; top: 55px; left: 52px; display: flex; align-items: center;
   gap: 3px; padding: 5px 7px; color: #dce5d5; background: rgba(17,21,15,.82);

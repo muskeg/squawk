@@ -1232,8 +1232,8 @@ export default function App() {
               icon={divIcon({
                 className: 'home-marker',
                 html: '<span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 11.2 12 4l9 7.2v9.3a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></span>',
-                iconSize: [38, 38],
-                iconAnchor: [19, 19],
+                iconSize: [26, 26],
+                iconAnchor: [13, 13],
               })}
               title="Receiver station (home)"
             >
@@ -1260,7 +1260,7 @@ export default function App() {
                   <span>Source</span>
                   <strong>{receiver?.host ?? 'Configured receiver'}:{receiver?.port ?? '--'}</strong>
                 </div>
-                <p>Counters and observed coverage since Squawk started.</p>
+                <p>Maximum distance includes retained history. Other counters cover this run.</p>
               </Popup>
             </Marker>
             {positioned.map((item) => (

@@ -59,6 +59,11 @@ type Store struct {
 	closing          bool
 	closeOnce        sync.Once
 	closeErr         error
+	receiverStatsMu  sync.Mutex
+	receiverLat      float64
+	receiverLon      float64
+	maxDistanceKm    float64
+	maxDistanceKnown bool
 }
 
 func Open(path string) (*Store, error) {
@@ -673,6 +678,55 @@ func (s *Store) Bounds() (time.Time, time.Time, error) {
 		return time.Time{}, time.Time{}, err
 	}
 	return oldest.UTC(), newest.UTC(), nil
+}
+
+func (s *Store) MaxDistanceFrom(latitude, longitude float64) (float64, error) {
+	s.receiverStatsMu.Lock()
+	defer s.receiverStatsMu.Unlock()
+	if s.maxDistanceKnown && s.receiverLat == latitude && s.receiverLon == longitude {
+		return s.maxDistanceKm, nil
+	}
+
+	rows, err := s.db.Query(`
+		SELECT latitude, longitude
+		FROM observations
+		WHERE latitude IS NOT NULL AND longitude IS NOT NULL`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+
+	maxDistance := 0.0
+	for rows.Next() {
+		var aircraftLatitude, aircraftLongitude float64
+		if err := rows.Scan(&aircraftLatitude, &aircraftLongitude); err != nil {
+			return 0, err
+		}
+		distance := haversineKm(latitude, longitude, aircraftLatitude, aircraftLongitude)
+		if distance > maxDistance {
+			maxDistance = distance
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	s.receiverLat = latitude
+	s.receiverLon = longitude
+	s.maxDistanceKm = maxDistance
+	s.maxDistanceKnown = true
+	return maxDistance, nil
+}
+
+func haversineKm(lat1, lon1, lat2, lon2 float64) float64 {
+	const earthRadiusKm = 6371.0
+	toRadians := func(value float64) float64 { return value * math.Pi / 180 }
+	deltaLatitude := toRadians(lat2 - lat1)
+	deltaLongitude := toRadians(lon2 - lon1)
+	a := math.Sin(deltaLatitude/2)*math.Sin(deltaLatitude/2) +
+		math.Cos(toRadians(lat1))*math.Cos(toRadians(lat2))*
+			math.Sin(deltaLongitude/2)*math.Sin(deltaLongitude/2)
+	a = math.Max(0, math.Min(1, a))
+	return earthRadiusKm * 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
 }
 
 func scanHistoryRows(rows *sql.Rows) ([]HistoryPoint, error) {

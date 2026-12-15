@@ -165,3 +165,39 @@ func TestReceiverReturnsStationTotals(t *testing.T) {
 		t.Fatalf("initial totals = %f km, %d messages", payload.MaxDistanceKm, payload.Messages)
 	}
 }
+
+func TestReceiverUsesMaximumDistanceFromStoredHistory(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	latitude, longitude := 45.9, -73.3
+	if err := st.InsertObservation(store.Observation{
+		Hex:       "ABC123",
+		Latitude:  &latitude,
+		Longitude: &longitude,
+		SeenAt:    time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	handler := New(adsb.NewTracker(), st, Config{
+		ReceiverLat: 45.5,
+		ReceiverLon: -73.5,
+	})
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(
+		response,
+		httptest.NewRequest(http.MethodGet, "/api/receiver", nil),
+	)
+	var payload struct {
+		MaxDistanceKm float64 `json:"max_distance_km"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.MaxDistanceKm < 45 || payload.MaxDistanceKm > 50 {
+		t.Fatalf("max distance = %f, want stored distance near 47 km", payload.MaxDistanceKm)
+	}
+}
