@@ -43,6 +43,7 @@ type Observation struct {
 	GVA                  *int
 	SDA                  *int
 	PositionSource       string
+	RSSI                 *float64
 	OnGround             bool
 	SeenAt               time.Time
 	RawHex               string
@@ -109,6 +110,7 @@ func Open(path string) (*Store, error) {
 		gva INTEGER,
 		sda INTEGER,
 		position_source TEXT,
+		rssi REAL,
 		on_ground INTEGER NOT NULL DEFAULT 0,
 		seen_at TEXT NOT NULL,
 		raw_hex TEXT
@@ -158,6 +160,7 @@ func (s *Store) migrate() error {
 		"gva":                    "INTEGER",
 		"sda":                    "INTEGER",
 		"position_source":        "TEXT",
+		"rssi":                   "REAL",
 	}
 	for name, columnType := range columns {
 		exists, err := s.columnExists("observations", name)
@@ -264,8 +267,8 @@ const insertObservationSQL = `
 		geometric_altitude, selected_altitude_mcp, selected_altitude_fms,
 		selected_heading, target_altitude_source, qnh_hpa, speed, heading,
 		vertical_rate, nav_modes, emergency, adsb_version, nacp, nic_baro,
-		sil, gva, sda, position_source, on_ground, seen_at, raw_hex
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		sil, gva, sda, position_source, rssi, on_ground, seen_at, raw_hex
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 type sqlExecer interface {
 	Exec(query string, args ...any) (sql.Result, error)
@@ -283,7 +286,7 @@ func insertObservation(execer sqlExecer, obs Observation) error {
 		nullableString(obs.TargetAltitudeSource), obs.QNH, obs.Speed, obs.Heading,
 		obs.VerticalRate, nullableJSON(navModes), nullableString(obs.Emergency),
 		obs.ADSBVersion, obs.NACP, obs.NICBaro, obs.SIL, obs.GVA, obs.SDA,
-		nullableString(obs.PositionSource), boolInt(obs.OnGround),
+		nullableString(obs.PositionSource), obs.RSSI, boolInt(obs.OnGround),
 		obs.SeenAt.UTC().Format(time.RFC3339Nano), nullableString(obs.RawHex),
 	)
 	return err
@@ -500,6 +503,7 @@ type HistoryPoint struct {
 	GVA                  *int      `json:"gva,omitempty"`
 	SDA                  *int      `json:"sda,omitempty"`
 	PositionSource       string    `json:"position_source,omitempty"`
+	RSSI                 *float64  `json:"rssi,omitempty"`
 	OnGround             bool      `json:"on_ground"`
 	SeenAt               time.Time `json:"seen_at"`
 	Messages             int       `json:"messages"`
@@ -510,7 +514,7 @@ const historyColumns = `
 	geometric_altitude, selected_altitude_mcp, selected_altitude_fms,
 	selected_heading, target_altitude_source, qnh_hpa, speed, heading,
 	vertical_rate, nav_modes, emergency, adsb_version, nacp, nic_baro,
-	sil, gva, sda, position_source, on_ground, seen_at
+	sil, gva, sda, position_source, rssi, on_ground, seen_at
 `
 
 func (s *Store) History(hexCode string, from, to time.Time, limit int) ([]HistoryPoint, error) {
@@ -686,7 +690,7 @@ func scanHistoryRows(rows *sql.Rows) ([]HistoryPoint, error) {
 			&point.SelectedAltitudeFMS, &point.SelectedHeading, &targetSource, &point.QNH,
 			&point.Speed, &point.Heading, &point.VerticalRate, &navModes, &emergency,
 			&point.ADSBVersion, &point.NACP, &point.NICBaro, &point.SIL, &point.GVA,
-			&point.SDA, &positionSource, &onGround, &seenAt,
+			&point.SDA, &positionSource, &point.RSSI, &onGround, &seenAt,
 		); err != nil {
 			return nil, err
 		}

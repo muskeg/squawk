@@ -12,6 +12,7 @@ import (
 )
 
 const maxPositionSpeedKmh = 1200.0
+const coverageSectors = 36
 
 type Aircraft struct {
 	Hex                  string    `json:"hex"`
@@ -43,6 +44,7 @@ type Aircraft struct {
 	Messages             int       `json:"messages"`
 	PositionSeenAt       time.Time `json:"position_seen_at,omitempty"`
 	PositionSource       string    `json:"position_source,omitempty"`
+	RSSI                 *float64  `json:"rssi,omitempty"`
 	LastStoredAt         time.Time `json:"-"`
 	EvenCPRLat           *float64  `json:"-"`
 	EvenCPRLon           *float64  `json:"-"`
@@ -63,6 +65,8 @@ type Tracker struct {
 	lastFeedFrameAt time.Time
 	feedFrames      uint64
 	modeSFrames     uint64
+	maxDistanceKm   float64
+	coverage        [coverageSectors]CoverageSector
 }
 
 type Reference struct {
@@ -76,6 +80,21 @@ type FeedStatus struct {
 	LastFrameAt time.Time `json:"last_frame_at,omitempty"`
 	Frames      uint64    `json:"frames"`
 	ModeSFrames uint64    `json:"mode_s_frames"`
+}
+
+type CoverageSector struct {
+	BearingDegrees float64 `json:"bearing_degrees"`
+	DistanceKm     float64 `json:"distance_km"`
+	RSSI           float64 `json:"rssi"`
+	Samples        uint64  `json:"samples"`
+}
+
+type ReceiverStats struct {
+	Feed             FeedStatus       `json:"feed"`
+	MaxDistanceKm    float64          `json:"max_distance_km"`
+	Coverage         []CoverageSector `json:"coverage"`
+	PositionedTracks int              `json:"positioned_tracks"`
+	Tracks           int              `json:"tracks"`
 }
 
 func NewTracker(references ...Reference) *Tracker {
@@ -147,6 +166,37 @@ func (t *Tracker) FeedStatus() FeedStatus {
 	}
 }
 
+func (t *Tracker) ReceiverStats() ReceiverStats {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	coverage := make([]CoverageSector, 0, coverageSectors)
+	positioned := 0
+	for _, aircraft := range t.aircraft {
+		if aircraft.Latitude != nil && aircraft.Longitude != nil {
+			positioned++
+		}
+	}
+	for _, sector := range t.coverage {
+		if sector.Samples > 0 {
+			coverage = append(coverage, sector)
+		}
+	}
+	return ReceiverStats{
+		Feed: FeedStatus{
+			Connected: t.feedConnected,
+			Healthy: t.feedConnected && !t.lastFeedFrameAt.IsZero() &&
+				time.Since(t.lastFeedFrameAt) <= 30*time.Second,
+			LastFrameAt: t.lastFeedFrameAt,
+			Frames:      t.feedFrames,
+			ModeSFrames: t.modeSFrames,
+		},
+		MaxDistanceKm:    t.maxDistanceKm,
+		Coverage:         coverage,
+		PositionedTracks: positioned,
+		Tracks:           len(t.aircraft),
+	}
+}
+
 func (t *Tracker) Prune(ctx context.Context, staleAfter time.Duration) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
@@ -167,6 +217,10 @@ func (t *Tracker) Prune(ctx context.Context, staleAfter time.Duration) {
 }
 
 func (t *Tracker) Process(msg []byte, st *store.Store) {
+	t.ProcessWithSignal(msg, 0, false, st)
+}
+
+func (t *Tracker) ProcessWithSignal(msg []byte, rawSignal byte, hasSignal bool, st *store.Store) {
 	if len(msg) != 14 || !validModeSCRC(msg) {
 		return
 	}
@@ -187,6 +241,10 @@ func (t *Tracker) Process(msg []byte, st *store.Store) {
 	}
 	aircraft.SeenAt = now
 	aircraft.Messages++
+	if hasSignal {
+		rssi := beastRSSI(rawSignal)
+		aircraft.RSSI = &rssi
+	}
 	if decoded.Callsign != "" {
 		aircraft.Callsign = decoded.Callsign
 	}
@@ -261,6 +319,7 @@ func (t *Tracker) Process(msg []byte, st *store.Store) {
 		aircraft.PositionSeenAt = now
 		aircraft.PositionSource = source
 		aircraft.LastPositionAt = now
+		t.noteCoverage(aircraft, lat, lon)
 	}
 	shouldStore := aircraft.LastStoredAt.IsZero() || now.Sub(aircraft.LastStoredAt) >= time.Second
 	if shouldStore {
@@ -290,12 +349,48 @@ func (t *Tracker) Process(msg []byte, st *store.Store) {
 			GVA:                  snapshot.GVA,
 			SDA:                  snapshot.SDA,
 			PositionSource:       snapshot.PositionSource,
+			RSSI:                 snapshot.RSSI,
 			OnGround:             snapshot.OnGround,
 			SeenAt:               now,
 			RawHex:               raw,
 		}); err != nil {
 			log.Printf("persist observation for %s: %v", snapshot.Hex, err)
 		}
+	}
+}
+
+func beastRSSI(raw byte) float64 {
+	if raw == 0 {
+		return -99
+	}
+	return 10 * math.Log10(float64(raw)/255)
+}
+
+func (t *Tracker) noteCoverage(aircraft *Aircraft, latitude, longitude float64) {
+	if !t.hasReference {
+		return
+	}
+	distance := haversineKm(t.receiverLat, t.receiverLon, latitude, longitude)
+	if distance > t.maxDistanceKm {
+		t.maxDistanceKm = distance
+	}
+	if aircraft.RSSI == nil {
+		return
+	}
+	latitude1 := t.receiverLat * math.Pi / 180
+	latitude2 := latitude * math.Pi / 180
+	deltaLongitude := (longitude - t.receiverLon) * math.Pi / 180
+	y := math.Sin(deltaLongitude) * math.Cos(latitude2)
+	x := math.Cos(latitude1)*math.Sin(latitude2) -
+		math.Sin(latitude1)*math.Cos(latitude2)*math.Cos(deltaLongitude)
+	bearing := math.Mod(math.Atan2(y, x)*180/math.Pi+360, 360)
+	index := int(math.Round(bearing/(360/coverageSectors))) % coverageSectors
+	sector := &t.coverage[index]
+	sector.BearingDegrees = float64(index) * 360 / coverageSectors
+	sector.Samples++
+	sector.RSSI = sector.RSSI + (*aircraft.RSSI-sector.RSSI)/float64(sector.Samples)
+	if distance > sector.DistanceKm {
+		sector.DistanceKm = distance
 	}
 }
 

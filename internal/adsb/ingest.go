@@ -84,7 +84,12 @@ func consumeBeast(pending []byte, tracker *Tracker, st *store.Store) []byte {
 			return pending
 		}
 		tracker.NoteFeedFrame()
-		tracker.Process(frame[7:7+messageLength], st)
+		tracker.ProcessWithSignal(
+			frame[7:7+messageLength],
+			frame[6],
+			messageLength == 14,
+			st,
+		)
 		pending = pending[consumed:]
 	}
 }

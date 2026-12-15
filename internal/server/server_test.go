@@ -128,3 +128,40 @@ func TestTracksCanReturnAllAircraft(t *testing.T) {
 		t.Fatalf("tracks = %#v", payload.Tracks)
 	}
 }
+
+func TestReceiverReturnsStationTotals(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	tracker := adsb.NewTracker(adsb.Reference{Latitude: 45.5, Longitude: -73.5})
+	handler := New(tracker, st, Config{
+		BeastHost:   "receiver.local",
+		BeastPort:   "30005",
+		ReceiverLat: 45.5,
+		ReceiverLon: -73.5,
+	})
+	request := httptest.NewRequest(http.MethodGet, "/api/receiver", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var payload struct {
+		Host          string  `json:"host"`
+		Port          string  `json:"port"`
+		MaxDistanceKm float64 `json:"max_distance_km"`
+		Messages      uint64  `json:"messages"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Host != "receiver.local" || payload.Port != "30005" {
+		t.Fatalf("receiver address = %s:%s", payload.Host, payload.Port)
+	}
+	if payload.MaxDistanceKm != 0 || payload.Messages != 0 {
+		t.Fatalf("initial totals = %f km, %d messages", payload.MaxDistanceKm, payload.Messages)
+	}
+}

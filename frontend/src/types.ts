@@ -24,6 +24,7 @@ export type Aircraft = {
   gva?: number
   sda?: number
   position_source?: string
+  rssi?: number
   on_ground: boolean
   seen_at: string
   position_seen_at?: string
@@ -101,6 +102,28 @@ export type FeedStatus = {
   last_frame_at?: string
   frames: number
   mode_s_frames: number
+}
+
+export type CoverageSector = {
+  bearing_degrees: number
+  distance_km: number
+  rssi: number
+  samples: number
+}
+
+export type ReceiverResponse = {
+  latitude: number
+  longitude: number
+  host: string
+  port: string
+  max_range_km: number
+  max_distance_km: number
+  messages: number
+  frames: number
+  feed: FeedStatus
+  coverage: CoverageSector[]
+  positioned_tracks: number
+  tracks: number
 }
 
 export type StorageStats = {

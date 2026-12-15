@@ -4,7 +4,7 @@ Squawk turns a dump1090-compatible ADS-B feed into a live aircraft map, with a t
 
 ![Live aircraft map with flight trails and aircraft details](docs/screenshots/live-map.png)
 
-Select an aircraft to see its track and broadcast details. The timeline lets you scrub or play back retained history; optional registry and route details come from [adsbdb](https://www.adsbdb.com/). Map styles, aircraft colors, and history settings are available in the app.
+Select an aircraft to see its track and broadcast details. Aircraft colors follow the latest Beast RSSI in the selected palette, with the same signal data available in the timeline and animation exports. The home marker shows receiver totals and an empirical directional coverage footprint collected since the service started. The timeline lets you scrub or play back retained history; optional registry and route details come from [adsbdb](https://www.adsbdb.com/).
 
 <img src="docs/screenshots/aircraft-details.png" alt="Aircraft details, including route and broadcast data" width="280">
 

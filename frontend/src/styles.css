@@ -95,6 +95,48 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   width: 39px; height: 39px; stroke: #f8fbf4; stroke-width: 1.05px;
   filter: drop-shadow(0 0 4px var(--marker-color));
 }
+.home-marker { background: transparent; border: 0; }
+.home-marker > span {
+  display: grid; place-items: center; width: 36px; height: 36px;
+  color: #10150d; background: var(--accent); border: 3px solid rgba(244,248,237,.92);
+  border-radius: 50%; box-shadow: 0 3px 12px rgba(5,8,3,.58), 0 0 0 5px rgba(212,240,111,.16);
+}
+.home-marker svg { width: 19px; height: 19px; fill: currentColor; }
+.signal-legend {
+  position: absolute; z-index: 600; top: 55px; left: 52px; display: flex; align-items: center;
+  gap: 3px; padding: 5px 7px; color: #dce5d5; background: rgba(17,21,15,.82);
+  border: 1px solid rgba(232,240,224,.12); border-radius: 6px;
+  font: 500 8px/1 "DM Mono", monospace; pointer-events: none;
+}
+.signal-legend > span { margin-right: 3px; text-transform: uppercase; letter-spacing: .06em; }
+.signal-legend i { display: block; width: 13px; height: 5px; border-radius: 2px; }
+.signal-legend small { margin-left: 4px; color: #aab4a3; font-size: 8px; }
+.receiver-popup .leaflet-popup-content-wrapper,
+.receiver-popup .leaflet-popup-tip {
+  color: #e8eee1; background: rgba(17,21,15,.98);
+}
+.receiver-popup .leaflet-popup-content-wrapper {
+  border: 1px solid rgba(232,240,224,.16); border-radius: 10px;
+  box-shadow: 0 14px 38px rgba(5,8,3,.42);
+}
+.receiver-popup .leaflet-popup-content { margin: 13px 15px; }
+.receiver-popup .leaflet-popup-close-button { color: #9ba593; }
+.receiver-popup-heading { display: grid; gap: 5px; padding-bottom: 9px; border-bottom: 1px solid var(--line); }
+.receiver-popup-heading span {
+  color: var(--accent); font: 500 8px/1.2 "DM Mono", monospace;
+  letter-spacing: .08em; text-transform: uppercase;
+}
+.receiver-popup-heading strong { font-size: 17px; letter-spacing: -.025em; }
+.receiver-popup-grid {
+  display: grid; grid-template-columns: auto minmax(0,1fr); gap: 7px 14px; margin-top: 10px;
+  font-size: 10px;
+}
+.receiver-popup-grid span { color: var(--muted); }
+.receiver-popup-grid strong {
+  overflow: hidden; color: #f0f5ea; font: 500 10px/1.2 "DM Mono", monospace;
+  text-align: right; text-overflow: ellipsis; white-space: nowrap;
+}
+.receiver-popup p { margin: 10px 0 0; color: var(--quiet); font-size: 9px; line-height: 1.4; }
 .map-theme-monochrome .leaflet-tile-pane { filter: grayscale(1) contrast(1.14) brightness(.96); }
 .map-theme-midnight .leaflet-tile-pane { filter: contrast(1.08); }
 .map-theme-standard .leaflet-tile-pane { filter: saturate(.72) contrast(1.04); }
@@ -511,6 +553,7 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   .detail-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .leaflet-control-attribution { display: none; }
   .map-actions { top: 10px; left: 49px; }
+  .signal-legend { top: 49px; left: 49px; }
   .historical-banner { top: 50px; left: 49px; max-width: calc(100% - 57px); }
   .aircraft-list {
     top: 88px; left: 8px; width: min(244px, calc(100% - 16px)); max-height: min(34%, 260px);

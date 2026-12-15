@@ -6,7 +6,7 @@ import type {
 } from 'react'
 import { divIcon } from 'leaflet'
 import type { Map as LeafletMap } from 'leaflet'
-import { Circle, MapContainer, Marker, Polyline, TileLayer, Tooltip } from 'react-leaflet'
+import { Circle, MapContainer, Marker, Polygon, Polyline, Popup, TileLayer, Tooltip } from 'react-leaflet'
 
 import type {
   Aircraft,
@@ -15,6 +15,7 @@ import type {
   FeedStatus,
   FlightRouteResult,
   HistoryPoint,
+  ReceiverResponse,
   StorageResponse,
 } from './types'
 import {
@@ -29,6 +30,12 @@ import { RawTrackPolyline } from './RawTrackPolyline'
 import { categoryHasHeading } from './aircraftShapes'
 import { aircraftGlyph } from './aircraftGlyph'
 import { exportTimelineAnimation } from './animationExport'
+import {
+  aircraftColor,
+  signalColor,
+  signalLabel,
+  type AircraftPalette,
+} from './signal'
 
 const HOUR_MS = 60 * 60 * 1000
 const MIN_TIMELINE_WINDOW_MS = 60_000
@@ -174,7 +181,6 @@ function categoryName(category?: number) {
 }
 
 type MapTheme = 'monochrome' | 'midnight' | 'standard'
-type AircraftPalette = 'radar' | 'aurora' | 'signal'
 
 const mapThemes: Record<MapTheme, { url: string; attribution: string }> = {
   monochrome: {
@@ -194,23 +200,10 @@ const mapThemes: Record<MapTheme, { url: string; attribution: string }> = {
 const mapLabelUrl =
   'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}'
 
-const paletteColors: Record<AircraftPalette, string[]> = {
-  radar: ['#22d3ee', '#a3e635', '#fbbf24', '#f472b6', '#a78bfa', '#fb7185', '#60a5fa'],
-  aurora: ['#5eead4', '#86efac', '#93c5fd', '#c4b5fd', '#f9a8d4', '#fde68a'],
-  signal: ['#f97316', '#ef4444', '#eab308', '#14b8a6', '#3b82f6', '#8b5cf6'],
-}
-
-function stableColor(hex: string, palette: AircraftPalette) {
-  let hash = 0
-  for (const character of hex) hash = (hash * 31 + character.charCodeAt(0)) >>> 0
-  const colors = paletteColors[palette]
-  return colors[hash % colors.length]
-}
-
 function aircraftIcon(item: Aircraft, selected: boolean, palette: AircraftPalette, showId: boolean) {
   const glyph = aircraftGlyph(item)
   const rotation = categoryHasHeading(item.category) ? item.heading ?? 0 : 0
-  const color = stableColor(item.hex, palette)
+  const color = aircraftColor(item, palette)
   const identifier = (item.callsign?.trim() || item.hex)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -259,6 +252,8 @@ const AircraftMarker = memo(function AircraftMarker({
         <strong>{item.callsign?.trim() || item.hex}</strong>
         <br />
         {item.altitude !== undefined ? `${number(item.altitude)} ft` : 'Altitude --'}
+        <br />
+        {item.rssi === undefined ? 'RSSI --' : `${item.rssi.toFixed(1)} dBFS`}
       </Tooltip>
     </Marker>
   )
@@ -270,6 +265,7 @@ const AircraftMarker = memo(function AircraftMarker({
   previous.item.category === next.item.category &&
   previous.item.callsign === next.item.callsign &&
   previous.item.altitude === next.item.altitude &&
+  previous.item.rssi === next.item.rssi &&
   previous.item.on_ground === next.item.on_ground &&
   previous.palette === next.palette &&
   previous.selected === next.selected &&
@@ -294,6 +290,7 @@ export default function App() {
   const [maxRangeKm, setMaxRangeKm] = useState(800)
   const [staleAfterSeconds, setStaleAfterSeconds] = useState(120)
   const [storage, setStorage] = useState<StorageResponse>()
+  const [receiver, setReceiver] = useState<ReceiverResponse>()
   const [showAppMenu, setShowAppMenu] = useState(false)
   const [mapTheme, setMapTheme] = useState<MapTheme>(() =>
     (localStorage.getItem('squawk.mapTheme') as MapTheme | null) ?? 'midnight',
@@ -309,6 +306,9 @@ export default function App() {
   )
   const [showReceiverRange, setShowReceiverRange] = useState(() =>
     localStorage.getItem('squawk.showReceiverRange') === 'true',
+  )
+  const [showCoverage, setShowCoverage] = useState(() =>
+    localStorage.getItem('squawk.showCoverage') !== 'false',
   )
   const [allPaths, setAllPaths] = useState<Record<string, HistoryPoint[]>>({})
   const [historyWindowHours, setHistoryWindowHours] = useState(3)
@@ -384,6 +384,10 @@ export default function App() {
   }, [showReceiverRange])
 
   useEffect(() => {
+    localStorage.setItem('squawk.showCoverage', String(showCoverage))
+  }, [showCoverage])
+
+  useEffect(() => {
     localStorage.setItem('squawk.displayTimezone', displayTimezone)
   }, [displayTimezone])
 
@@ -400,6 +404,29 @@ export default function App() {
         if (error.name !== 'AbortError') setApiError(`Configuration unavailable: ${error.message}`)
       })
     return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
+    let disposed = false
+    const controller = new AbortController()
+    const refresh = () => {
+      fetchJSON<ReceiverResponse>('/api/receiver', controller.signal)
+        .then((payload) => {
+          if (!disposed) setReceiver(payload)
+        })
+        .catch((error: Error) => {
+          if (!disposed && error.name !== 'AbortError') {
+            setApiError(`Receiver statistics unavailable: ${error.message}`)
+          }
+        })
+    }
+    refresh()
+    const interval = window.setInterval(refresh, 5000)
+    return () => {
+      disposed = true
+      controller.abort()
+      window.clearInterval(interval)
+    }
   }, [])
 
   useEffect(() => {
@@ -996,6 +1023,37 @@ export default function App() {
     return result
   }, [allPaths, isLive, positionedIds, selectedHex, showAllPaths, trackDisplayTime])
 
+  const coveragePositions = useMemo(() => {
+    if (!showCoverage || !receiver?.coverage.length) return []
+    const sectors = new Map(
+      receiver.coverage.map((sector) => [Math.round(sector.bearing_degrees / 10), sector]),
+    )
+    return Array.from({ length: 36 }, (_, index) => {
+      const sector = sectors.get(index)
+      if (!sector?.distance_km) return [receiverLat, receiverLon] as [number, number]
+      const angularDistance = sector.distance_km / 6371
+      const bearing = sector.bearing_degrees * Math.PI / 180
+      const latitude1 = receiverLat * Math.PI / 180
+      const longitude1 = receiverLon * Math.PI / 180
+      const latitude2 = Math.asin(
+        Math.sin(latitude1) * Math.cos(angularDistance) +
+        Math.cos(latitude1) * Math.sin(angularDistance) * Math.cos(bearing),
+      )
+      const longitude2 = longitude1 + Math.atan2(
+        Math.sin(bearing) * Math.sin(angularDistance) * Math.cos(latitude1),
+        Math.cos(angularDistance) - Math.sin(latitude1) * Math.sin(latitude2),
+      )
+      return [
+        latitude2 * 180 / Math.PI,
+        ((longitude2 * 180 / Math.PI + 540) % 360) - 180,
+      ] as [number, number]
+    })
+  }, [receiver, receiverLat, receiverLon, showCoverage])
+  const coverageAverageRssi = receiver?.coverage.length
+    ? receiver.coverage.reduce((sum, sector) => sum + sector.rssi * sector.samples, 0) /
+      receiver.coverage.reduce((sum, sector) => sum + sector.samples, 0)
+    : undefined
+
   const trackBridges = (segments: TrackSegment[]) =>
     segments.slice(1).map((segment, index) => [
       segments[index].coordinates[segments[index].coordinates.length - 1],
@@ -1069,7 +1127,7 @@ export default function App() {
             ? mapLabelUrl
             : undefined,
         attribution: mapThemes[mapTheme].attribution,
-        colorFor: (hex) => stableColor(hex, aircraftPalette),
+        colorFor: (aircraft) => aircraftColor(aircraft, aircraftPalette),
         staleAfterMs: staleAfterSeconds * 1000,
         signal: controller.signal,
         onProgress: setExportProgress,
@@ -1155,6 +1213,56 @@ export default function App() {
                 pathOptions={{ color: '#38bdf8', fillOpacity: 0.03, weight: 1, dashArray: '6 6' }}
               />
             )}
+            {coveragePositions.length >= 3 && (
+              <Polygon
+                positions={coveragePositions}
+                pathOptions={{
+                  color: signalColor(coverageAverageRssi, aircraftPalette),
+                  fillColor: signalColor(coverageAverageRssi, aircraftPalette),
+                  fillOpacity: 0.055,
+                  opacity: 0.48,
+                  weight: 1.5,
+                  dashArray: '3 5',
+                }}
+              />
+            )}
+            <Marker
+              position={[receiverLat, receiverLon]}
+              zIndexOffset={-100}
+              icon={divIcon({
+                className: 'home-marker',
+                html: '<span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 11.2 12 4l9 7.2v9.3a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></span>',
+                iconSize: [38, 38],
+                iconAnchor: [19, 19],
+              })}
+              title="Receiver station (home)"
+            >
+              <Popup className="receiver-popup" minWidth={240}>
+                <div className="receiver-popup-heading">
+                  <span>HOME · 1090 MHz receiver</span>
+                  <strong>{receiver?.feed.healthy ? 'Connected' : 'Feed unavailable'}</strong>
+                </div>
+                <div className="receiver-popup-grid">
+                  <span>Maximum distance</span>
+                  <strong>{number(receiver?.max_distance_km, 1)} km</strong>
+                  <span>Messages received</span>
+                  <strong>{receiver?.messages.toLocaleString() ?? '--'}</strong>
+                  <span>Mean RSSI</span>
+                  <strong>
+                    {coverageAverageRssi === undefined
+                      ? '--'
+                      : `${coverageAverageRssi.toFixed(1)} dBFS`}
+                  </strong>
+                  <span>Tracked aircraft</span>
+                  <strong>{receiver?.positioned_tracks ?? '--'} / {receiver?.tracks ?? '--'}</strong>
+                  <span>Coordinates</span>
+                  <strong>{receiverLat.toFixed(4)}, {receiverLon.toFixed(4)}</strong>
+                  <span>Source</span>
+                  <strong>{receiver?.host ?? 'Configured receiver'}:{receiver?.port ?? '--'}</strong>
+                </div>
+                <p>Counters and observed coverage since Squawk started.</p>
+              </Popup>
+            </Marker>
             {positioned.map((item) => (
               <AircraftMarker
                 key={item.hex}
@@ -1170,7 +1278,7 @@ export default function App() {
                 key={`selected-track-${index}`}
                 segment={track}
                 pathOptions={{
-                  color: stableColor(selectedHex, aircraftPalette),
+                  color: signalColor(selected?.rssi, aircraftPalette),
                   weight: 3,
                   opacity: 0.9,
                   lineCap: 'round',
@@ -1184,7 +1292,7 @@ export default function App() {
                 positions={bridge}
                 smoothFactor={0}
                 pathOptions={{
-                  color: stableColor(selectedHex, aircraftPalette),
+                  color: signalColor(selected?.rssi, aircraftPalette),
                   weight: 2,
                   opacity: 0.42,
                   dashArray: '3 7',
@@ -1201,7 +1309,7 @@ export default function App() {
                     key={`track-${item.hex}-${index}`}
                     segment={track}
                     pathOptions={{
-                      color: stableColor(item.hex, aircraftPalette),
+                      color: aircraftColor(item, aircraftPalette),
                       weight: 2.3,
                       opacity: 0.58,
                       lineCap: 'round',
@@ -1219,7 +1327,7 @@ export default function App() {
                     positions={bridge}
                     smoothFactor={0}
                     pathOptions={{
-                      color: stableColor(item.hex, aircraftPalette),
+                      color: aircraftColor(item, aircraftPalette),
                       weight: 1.8,
                       opacity: 0.34,
                       dashArray: '3 7',
@@ -1233,7 +1341,14 @@ export default function App() {
 
           <div className="map-actions" aria-label="Map controls">
             <button onClick={fitAircraft} disabled={positioned.length === 0}>Fit aircraft</button>
-            <button onClick={() => mapRef.current?.setView([receiverLat, receiverLon], mapZoom)}>Receiver</button>
+            <button onClick={() => mapRef.current?.setView([receiverLat, receiverLon], mapZoom)}>Home</button>
+          </div>
+          <div className="signal-legend" aria-label="Aircraft RSSI color legend">
+            <span>Signal</span>
+            {[-30, -24, -18, -10, -3].map((rssi) => (
+              <i key={rssi} style={{ background: signalColor(rssi, aircraftPalette) }} />
+            ))}
+            <small>weak → strong</small>
           </div>
 
           <aside
@@ -1264,7 +1379,7 @@ export default function App() {
                     <span
                       className="aircraft-list-symbol"
                       style={{
-                        '--marker-color': stableColor(item.hex, aircraftPalette),
+                        '--marker-color': aircraftColor(item, aircraftPalette),
                         '--heading': `${rotation}deg`,
                       } as CSSProperties}
                       aria-hidden="true"
@@ -1280,7 +1395,11 @@ export default function App() {
                     </span>
                     <span className="aircraft-list-data">
                       <strong>{item.altitude === undefined ? '--' : `${number(item.altitude)} ft`}</strong>
-                      <small>{item.on_ground ? 'Ground' : hasPosition(item) ? 'Position' : 'No position'}</small>
+                      <small>
+                        {item.on_ground ? 'Ground' : hasPosition(item) ? 'Position' : 'No position'}
+                        {' · '}
+                        {item.rssi === undefined ? 'RSSI --' : `${item.rssi.toFixed(1)} dBFS`}
+                      </small>
                     </span>
                   </button>
                 )
@@ -1624,6 +1743,7 @@ export default function App() {
                 <Metric label="Selected heading" value={selected.selected_heading === undefined ? 'Not broadcast' : `${number(selected.selected_heading)}°`} />
                 <Metric label="Altimeter QNH" value={selected.qnh_hpa === undefined ? 'Not broadcast' : `${number(selected.qnh_hpa, 1)} hPa`} />
                 <Metric label="Position source" value={selected.position_source || '--'} />
+                <Metric label="RSSI" value={selected.rssi === undefined ? 'Not available' : `${selected.rssi.toFixed(1)} dBFS · ${signalLabel(selected.rssi)}`} />
               </div>
               {(selected.nav_modes?.length || selected.emergency || selected.adsb_version !== undefined) && (
                 <div className="metadata-note">
@@ -1728,11 +1848,19 @@ export default function App() {
                 />
               </label>
               <label className="menu-toggle">
-                <span>Show receiver range</span>
+                <span>Show configured range</span>
                 <input
                   type="checkbox"
                   checked={showReceiverRange}
                   onChange={(event) => setShowReceiverRange(event.target.checked)}
+                />
+              </label>
+              <label className="menu-toggle">
+                <span>Show observed coverage</span>
+                <input
+                  type="checkbox"
+                  checked={showCoverage}
+                  onChange={(event) => setShowCoverage(event.target.checked)}
                 />
               </label>
             </section>

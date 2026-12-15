@@ -48,6 +48,25 @@ func TestConsumeBeastModeSFrame(t *testing.T) {
 	}
 }
 
+func TestConsumeBeastModeSFrameKeepsRSSI(t *testing.T) {
+	message, err := hex.DecodeString("8DC0618C2340F171C70820FC4CB9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := []byte{0x1a, 0x33, 0, 0, 0, 0, 0, 0, 0x80}
+	frame := append(header, message...)
+	tracker := NewTracker()
+	consumeBeast(frame, tracker, nil)
+	aircraft, ok := tracker.Get("C0618C")
+	if !ok || aircraft.RSSI == nil {
+		t.Fatal("signal level was not retained")
+	}
+	want := 10 * math.Log10(128.0/255)
+	if math.Abs(*aircraft.RSSI-want) > 0.0001 {
+		t.Fatalf("RSSI = %f, want %f", *aircraft.RSSI, want)
+	}
+}
+
 func TestConsumeBeastEscapedModeSFrame(t *testing.T) {
 	message, err := hex.DecodeString("8D40058B58C901375147EFD09357")
 	if err != nil {

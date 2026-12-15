@@ -19,7 +19,7 @@ export type AnimationExportOptions = {
   tileUrl: string
   labelTileUrl?: string
   attribution: string
-  colorFor: (hex: string) => string
+  colorFor: (aircraft: Aircraft) => string
   staleAfterMs: number
   signal?: AbortSignal
   onProgress?: (progress: number) => void
@@ -190,7 +190,7 @@ function drawAircraft(
     position.y < -80 || position.y > options.height + 80
   ) return
 
-  const glyph = glyphs.get(`${point.category ?? 'unknown'}:${options.colorFor(point.hex)}`)
+  const glyph = glyphs.get(`${point.category ?? 'unknown'}:${options.colorFor(point)}`)
   context.save()
   context.translate(position.x, position.y)
   if (categoryHasHeading(point.category)) context.rotate((point.heading ?? 0) * Math.PI / 180)
@@ -240,7 +240,7 @@ function drawFrame(
         const opacity = Math.max(0, 0.68 * (1 - age / (10 * 60_000)))
         if (opacity > 0) {
           context.save()
-          context.strokeStyle = options.colorFor(track.hex)
+          context.strokeStyle = options.colorFor(point)
           context.globalAlpha = opacity
           context.lineWidth = 2.5
           context.lineCap = 'round'
@@ -341,11 +341,11 @@ export async function exportTimelineAnimation(options: AnimationExportOptions) {
   const glyphPoints = new Map<string, PositionedHistoryPoint>()
   for (const track of tracks) {
     for (const point of track.points) {
-      glyphPoints.set(`${point.category ?? 'unknown'}:${options.colorFor(point.hex)}`, point)
+      glyphPoints.set(`${point.category ?? 'unknown'}:${options.colorFor(point)}`, point)
     }
   }
   await Promise.all([...glyphPoints].map(([key, point]) => {
-    const color = options.colorFor(point.hex)
+    const color = options.colorFor(point)
     const shape = aircraftGlyph(point)
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${shape.viewBox}"><g fill="${color}" stroke="#10150d" stroke-width=".8">${shape.shape}</g></svg>`
     const image = new Image()

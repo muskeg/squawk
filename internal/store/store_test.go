@@ -16,10 +16,11 @@ func TestInsertAndHistory(t *testing.T) {
 	lat := 43.12
 	lon := -79.08
 	alt := 3200
+	rssi := -12.5
 	now := time.Now().UTC()
 	if err := st.InsertObservation(Observation{
 		Hex: "ABC123", Callsign: "TEST123", Latitude: &lat, Longitude: &lon,
-		Altitude: &alt, OnGround: false, SeenAt: now, RawHex: "8d",
+		Altitude: &alt, RSSI: &rssi, OnGround: false, SeenAt: now, RawHex: "8d",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -33,6 +34,9 @@ func TestInsertAndHistory(t *testing.T) {
 	}
 	if points[0].Latitude == nil || *points[0].Latitude != lat {
 		t.Fatalf("latitude = %v, want %f", points[0].Latitude, lat)
+	}
+	if points[0].RSSI == nil || *points[0].RSSI != rssi {
+		t.Fatalf("RSSI = %v, want %f", points[0].RSSI, rssi)
 	}
 }
 

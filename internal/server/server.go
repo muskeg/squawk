@@ -43,7 +43,30 @@ func New(tracker *adsb.Tracker, st *store.Store, config Config) http.Handler {
 	mux.HandleFunc("/api/metadata/callsign/", s.callsignMetadata)
 	mux.HandleFunc("/api/events", s.events)
 	mux.HandleFunc("/api/storage", s.storage)
+	mux.HandleFunc("/api/receiver", s.receiver)
 	return withCORS(mux)
+}
+
+func (s *Server) receiver(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	stats := s.tracker.ReceiverStats()
+	writeJSON(w, map[string]any{
+		"latitude":          s.config.ReceiverLat,
+		"longitude":         s.config.ReceiverLon,
+		"host":              s.config.BeastHost,
+		"port":              s.config.BeastPort,
+		"max_range_km":      s.config.MaxRangeKm,
+		"max_distance_km":   stats.MaxDistanceKm,
+		"messages":          stats.Feed.ModeSFrames,
+		"frames":            stats.Feed.Frames,
+		"feed":              stats.Feed,
+		"coverage":          stats.Coverage,
+		"positioned_tracks": stats.PositionedTracks,
+		"tracks":            stats.Tracks,
+	})
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
