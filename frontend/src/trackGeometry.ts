@@ -13,7 +13,8 @@ type TrackPoint = {
 const EARTH_RADIUS_KM = 6371
 const RADIANS = Math.PI / 180
 const MAX_GAP_SECONDS = 60
-const TELEPORT_DISTANCE_KM = 5
+const MAX_POSITION_SPEED_KMH = 1200
+const POSITION_TOLERANCE_KM = 1
 const DEFAULT_SPLINE_SUBDIVISIONS = 6
 const MIN_KNOT_DELTA = 1e-6
 
@@ -31,7 +32,18 @@ function hasPosition(point: TrackPoint): point is TrackPoint & {
   latitude: number
   longitude: number
 } {
-  return Number.isFinite(point.latitude) && Number.isFinite(point.longitude)
+  return typeof point.latitude === 'number' && typeof point.longitude === 'number' &&
+    Number.isFinite(point.latitude) && Number.isFinite(point.longitude) &&
+    point.latitude >= -90 && point.latitude <= 90 &&
+    point.longitude >= -180 && point.longitude <= 180
+}
+
+function plausibleMovement(
+  from: { point: TrackCoordinate; timestamp: number },
+  to: { point: TrackCoordinate; timestamp: number },
+) {
+  const hours = (to.timestamp - from.timestamp) / 3_600_000
+  return distanceKm(from.point, to.point) <= POSITION_TOLERANCE_KM + MAX_POSITION_SPEED_KMH * hours
 }
 
 export function appendTrackPosition<T extends TrackPoint>(points: T[], next: T, limit: number): T[] {
@@ -60,19 +72,22 @@ export function buildTrackSegments(
       Number.isFinite(point.timestamp) && Number.isFinite(point.observationTime) &&
       (isLive || point.observationTime <= displayTime),
     )
-    .sort((left, right) => left.timestamp - right.timestamp)
+    .sort((left, right) =>
+      left.timestamp - right.timestamp || left.observationTime - right.observationTime,
+    )
     .map((point) => ({
       point: [point.latitude, point.longitude] as TrackCoordinate,
       timestamp: point.timestamp,
     }))
+    .filter((entry, index, entries) => index === 0 || entry.timestamp !== entries[index - 1].timestamp)
     .filter((entry, index, entries) => {
       const previous = entries[index - 1]
       const following = entries[index + 1]
       if (!previous || !following) return true
       return !(
-        distanceKm(previous.point, entry.point) > TELEPORT_DISTANCE_KM &&
-        distanceKm(entry.point, following.point) > TELEPORT_DISTANCE_KM &&
-        distanceKm(previous.point, following.point) <= TELEPORT_DISTANCE_KM
+        !plausibleMovement(previous, entry) &&
+        !plausibleMovement(entry, following) &&
+        plausibleMovement(previous, following)
       )
     })
   const segments: TrackSegment[] = []
@@ -105,7 +120,7 @@ export function buildTrackSegments(
 
 function catmullRomKnotInterval(a: TrackCoordinate, b: TrackCoordinate) {
   const distanceSquared = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2
-  // Centripetal parameterization (alpha = 0.5 -> distance^0.25) avoids cusps and overshoot.
+  // Centripetal parameterization (alpha = 0.5 -> distance^0.25) reduces cusps.
   return Math.max(MIN_KNOT_DELTA, distanceSquared ** 0.25)
 }
 
@@ -163,10 +178,29 @@ export function smoothTrackCoordinates(
     const t2 = t1 + catmullRomKnotInterval(p1, p2)
     const t3 = t2 + catmullRomKnotInterval(p2, p3)
 
-    for (let step = 1; step < subdivisions; step++) {
+    const span: TrackCoordinate[] = []
+    const cosLat = Math.max(0.1, Math.cos(((p1[0] + p2[0]) / 2) * RADIANS))
+    const dx = (p2[1] - p1[1]) * cosLat
+    const dy = p2[0] - p1[0]
+    const lengthSquared = dx * dx + dy * dy
+    let previousProgress = 0
+    let safe = lengthSquared > 0
+    for (let step = 1; safe && step < subdivisions; step++) {
       const t = t1 + ((t2 - t1) * step) / subdivisions
-      smoothed.push(interpolateCatmullRom(p0, p1, p2, p3, t, t0, t1, t2, t3))
+      const point = interpolateCatmullRom(p0, p1, p2, p3, t, t0, t1, t2, t3)
+      const x = (point[1] - p1[1]) * cosLat
+      const y = point[0] - p1[0]
+      const progress = (x * dx + y * dy) / lengthSquared
+      const lateral = Math.abs(x * dy - y * dx) / lengthSquared
+      if (progress < previousProgress - 1e-9 || progress > 1 + 1e-9 || lateral > 0.5) {
+        safe = false
+      } else {
+        span.push(point)
+        previousProgress = progress
+      }
     }
+    // An unsafe span is drawn straight rather than inventing a reversal or detour.
+    if (safe) smoothed.push(...span)
     smoothed.push(p2)
   }
   return smoothed
@@ -175,66 +209,41 @@ export function smoothTrackCoordinates(
 export function buildTrackBridge(
   fromSegment: TrackSegment,
   toSegment: TrackSegment,
-  steps = 20,
 ): TrackCoordinate[] {
   const fromCoords = fromSegment.coordinates
   const toCoords = toSegment.coordinates
   if (fromCoords.length === 0 || toCoords.length === 0) return []
+  const start = fromCoords[fromCoords.length - 1]
+  const end = toCoords[0]
+  if (fromCoords.length < 2 || toCoords.length < 2) return [start, end]
 
-  const p0 = fromCoords[fromCoords.length - 1]
-  const p3 = toCoords[0]
-  if (fromCoords.length < 2 || toCoords.length < 2 || steps <= 1) {
-    return [p0, p3]
+  const cosLat = Math.max(0.1, Math.cos(((start[0] + end[0]) / 2) * RADIANS))
+  const dx = (end[1] - start[1]) * cosLat
+  const dy = end[0] - start[0]
+  const lengthSquared = dx * dx + dy * dy
+  if (lengthSquared < MIN_KNOT_DELTA ** 2) return [start, end]
+
+  const slope = (from: TrackCoordinate, to: TrackCoordinate) => {
+    const x = (to[1] - from[1]) * cosLat
+    const y = to[0] - from[0]
+    const forward = (x * dx + y * dy) / lengthSquared
+    const lateral = (y * dx - x * dy) / lengthSquared
+    if (forward <= 0) return 0
+    return Math.max(-1, Math.min(1, lateral / forward))
   }
-
-  const fromPrev = fromCoords[fromCoords.length - 2]
-  const toNext = toCoords[1]
-  // Scale longitude by cos(lat) so tangent angles and handle lengths are isotropic.
-  const cosLat = Math.max(0.1, Math.cos(((p0[0] + p3[0]) / 2) * RADIANS))
-  const toPlane = (coord: TrackCoordinate): [number, number] => [coord[1] * cosLat, coord[0]]
-  const fromPlane = (x: number, y: number): TrackCoordinate => [y, x / cosLat]
-
-  const a0 = toPlane(fromPrev)
-  const a1 = toPlane(p0)
-  const b0 = toPlane(p3)
-  const b1 = toPlane(toNext)
-
-  const dx = b0[0] - a1[0]
-  const dy = b0[1] - a1[1]
-  const gapDist = Math.hypot(dx, dy)
-  if (gapDist <= MIN_KNOT_DELTA) return [p0, p3]
-
-  const normalize = (vx: number, vy: number): [number, number] | undefined => {
-    const len = Math.hypot(vx, vy)
-    return len > MIN_KNOT_DELTA ? [vx / len, vy / len] : undefined
-  }
-  const dirA = normalize(a1[0] - a0[0], a1[1] - a0[1])
-  const dirB = normalize(b1[0] - b0[0], b1[1] - b0[1])
-  if (!dirA || !dirB) return [p0, p3]
-
-  const dot = Math.max(-1, Math.min(1, dirA[0] * dirB[0] + dirA[1] * dirB[1]))
-  const handle = gapDist * (0.35 + 0.25 * (1 - dot) / 2)
-  const p1x = a1[0] + dirA[0] * handle
-  const p1y = a1[1] + dirA[1] * handle
-  const p2x = b0[0] - dirB[0] * handle
-  const p2y = b0[1] - dirB[1] * handle
-
-  const bridge: TrackCoordinate[] = [p0]
+  const startSlope = slope(fromCoords[fromCoords.length - 2], start)
+  const endSlope = slope(end, toCoords[1])
+  const bridge: TrackCoordinate[] = [start]
+  const steps = 20
+  // Keep forward progress monotonic and limit tangent slopes to avoid invented loops.
   for (let step = 1; step < steps; step++) {
     const t = step / steps
-    const u = 1 - t
-    const x =
-      u * u * u * a1[0] +
-      3 * u * u * t * p1x +
-      3 * u * t * t * p2x +
-      t * t * t * b0[0]
-    const y =
-      u * u * u * a1[1] +
-      3 * u * u * t * p1y +
-      3 * u * t * t * p2y +
-      t * t * t * b0[1]
-    bridge.push(fromPlane(x, y))
+    const offset = (1 - t) ** 2 * t * startSlope - (1 - t) * t ** 2 * endSlope
+    bridge.push([
+      start[0] + dy * t + dx * offset,
+      start[1] + (dx * t - dy * offset) / cosLat,
+    ])
   }
-  bridge.push(p3)
+  bridge.push(end)
   return bridge
 }

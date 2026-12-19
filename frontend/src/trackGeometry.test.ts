@@ -76,6 +76,46 @@ describe('buildTrackSegments', () => {
     ])
   })
 
+  it('removes a smaller impossible spike based on elapsed position time', () => {
+    const segments = buildTrackSegments([
+      point(0, 45),
+      point(1, 45.02),
+      point(2, 45.0002),
+      point(3, 45.0003),
+    ], start + 10_000, false)
+
+    expect(segments[0].coordinates).toEqual([
+      [45, -73],
+      [45.0002, -73],
+      [45.0003, -73],
+    ])
+  })
+
+  it('does not classify a plausible long-distance turn as a teleport', () => {
+    const segments = buildTrackSegments([
+      point(0, 45),
+      point(30, 45.06),
+      point(60, 45.0001),
+    ], start + 60_000, false)
+
+    expect(segments[0].coordinates).toEqual([
+      [45, -73],
+      [45.06, -73],
+      [45.0001, -73],
+    ])
+  })
+
+  it('ignores conflicting positions with the same position timestamp', () => {
+    const first = point(0, 45)
+    const segments = buildTrackSegments([
+      { ...point(5, 45.001), position_seen_at: first.seen_at },
+      first,
+      point(10, 45.002),
+    ], start + 20_000, false)
+
+    expect(segments[0].coordinates).toEqual([[45, -73], [45.002, -73]])
+  })
+
   it('preserves a sustained large movement instead of treating it as a teleport', () => {
     const segments = buildTrackSegments([
       point(0, 45),
@@ -151,6 +191,8 @@ describe('buildTrackSegments', () => {
     const segments = buildTrackSegments([
       { latitude: 45, longitude: -73, seen_at: 'invalid' },
       { latitude: undefined, longitude: -73, seen_at: '2026-01-01T12:00:00Z' },
+      point(5, 91),
+      point(6, 45, -181),
       point(0, 45),
       point(10, 45.001),
       point(20, 45.002),
@@ -201,22 +243,77 @@ describe('smoothTrackCoordinates', () => {
     // Midpoint of the first span curves above the straight chord (45.005)
     expect(smoothed[2][0]).toBeGreaterThan(45.005)
   })
+
+  it('does not overshoot or double back between closely spaced fixes', () => {
+    const raw: [number, number][] = [
+      [45, -73],
+      [45.01, -73],
+      [45.010001, -72.999999],
+      [45.02, -73.02],
+    ]
+    const smoothed = smoothTrackCoordinates(raw, 12)
+    const start = smoothed.indexOf(raw[1])
+    const end = smoothed.indexOf(raw[2])
+    expect(start).toBeGreaterThanOrEqual(0)
+    expect(end).toBeGreaterThan(start)
+    const dx = (raw[2][1] - raw[1][1]) * Math.cos(45 * Math.PI / 180)
+    const dy = raw[2][0] - raw[1][0]
+    let previous = 0
+    for (const [lat, lon] of smoothed.slice(start + 1, end + 1)) {
+      const x = (lon - raw[1][1]) * Math.cos(45 * Math.PI / 180)
+      const y = lat - raw[1][0]
+      const progress = (x * dx + y * dy) / (dx * dx + dy * dy)
+      const lateral = Math.abs(x * dy - y * dx) / (dx * dx + dy * dy)
+      expect(progress).toBeGreaterThanOrEqual(previous - 1e-6)
+      expect(progress).toBeLessThanOrEqual(1 + 1e-6)
+      expect(lateral).toBeLessThanOrEqual(0.5 + 1e-6)
+      previous = progress
+    }
+  })
 })
 
 describe('buildTrackBridge', () => {
-  it('curves smoothly along entry and exit headings across a U-turn gap', () => {
+  it('curves between gap endpoints when the surrounding tracks suggest a turn', () => {
     const outbound = {
       coordinates: [[45.55, -73.75], [45.60, -73.70]] as [number, number][],
     }
     const inbound = {
       coordinates: [[45.58, -73.58], [45.53, -73.63]] as [number, number][],
     }
-    const bridge = buildTrackBridge(outbound, inbound, 10)
+    const bridge = buildTrackBridge(outbound, inbound)
+    expect(bridge).toHaveLength(21)
+    expect(bridge[0]).toEqual(outbound.coordinates[1])
+    expect(bridge[20]).toEqual(inbound.coordinates[0])
+    expect(bridge[10][0]).toBeGreaterThan(45.59)
+  })
 
-    expect(bridge).toHaveLength(11)
-    expect(bridge[0]).toEqual([45.60, -73.70])
-    expect(bridge[10]).toEqual([45.58, -73.58])
-    // Midpoint arcs north of the straight chord between 45.60 and 45.58
-    expect(bridge[5][0]).toBeGreaterThan(45.60)
+  it('keeps forward progress and bounded curvature when endpoint directions conflict', () => {
+    const outbound = {
+      coordinates: [[45.55, -73.75], [45.60, -73.70]] as [number, number][],
+    }
+    const inbound = {
+      coordinates: [[45.60, -73.69], [45.55, -73.74]] as [number, number][],
+    }
+    const bridge = buildTrackBridge(outbound, inbound)
+    let previousLongitude = -73.70
+    for (const [latitude, longitude] of bridge) {
+      expect(longitude).toBeGreaterThanOrEqual(previousLongitude - 1e-10)
+      expect(longitude).toBeLessThanOrEqual(-73.69 + 1e-10)
+      expect(Math.abs(latitude - 45.60)).toBeLessThan(0.005)
+      previousLongitude = longitude
+    }
+  })
+
+  it('does not invent a loop when gap endpoints coincide', () => {
+    const start = { coordinates: [[45.01, -73], [45, -73]] as [number, number][] }
+    const end = { coordinates: [[45, -73], [45, -73.01]] as [number, number][] }
+    expect(buildTrackBridge(start, end)).toEqual([[45, -73], [45, -73]])
+  })
+
+  it('does not draw a bridge when either segment is empty', () => {
+    const empty = { coordinates: [] }
+    const segment = { coordinates: [[45, -73]] as [number, number][] }
+    expect(buildTrackBridge(empty, segment)).toEqual([])
+    expect(buildTrackBridge(segment, empty)).toEqual([])
   })
 })

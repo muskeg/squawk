@@ -6,6 +6,8 @@ Squawk turns a dump1090-compatible ADS-B feed into a live aircraft map, with a t
 
 Select an aircraft to see its track and broadcast details. Aircraft colors are stable per ICAO in the selected palette, while a separate signal dot and the legend indicate the latest Beast RSSI. The same aircraft colors and signal dots appear in animation exports. The home marker shows receiver totals, its maximum distance across retained history, and an empirical directional coverage footprint collected since the service started. The timeline lets you scrub or play back retained history; optional registry and route details come from [adsbdb](https://www.adsbdb.com/).
 
+Dashed curves connect track segments across reception gaps; they are visual estimates, not the aircraft's actual path during the gap.
+
 <img src="docs/screenshots/aircraft-details.png" alt="Aircraft details, including route and broadcast data" width="280">
 
 ## Run Squawk
