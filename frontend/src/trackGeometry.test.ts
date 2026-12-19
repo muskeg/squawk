@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  appendTrackPosition,
   buildTrackBridge,
   buildTrackSegments,
   smoothTrackCoordinates,
@@ -107,6 +108,42 @@ describe('buildTrackSegments', () => {
     expect(segments[1].coordinates).toEqual([
       [45.002, -73],
       [45.003, -73],
+    ])
+  })
+
+  it('does not turn repeated stationary fixes into a reception gap', () => {
+    const segments = buildTrackSegments([
+      point(0, 45),
+      point(50, 45),
+      point(100, 45),
+      point(110, 45.001),
+    ], start + 200_000, false)
+
+    expect(segments).toEqual([{ coordinates: [[45, -73], [45.001, -73]] }])
+  })
+
+  it('retains new stationary live fixes but ignores non-position messages', () => {
+    const first = { ...point(0, 45), position_seen_at: point(0, 45).seen_at }
+    const message = { ...point(50, 45), position_seen_at: first.position_seen_at }
+    const stationary = { ...point(100, 45), position_seen_at: point(100, 45).seen_at }
+    const existing = [first]
+    expect(appendTrackPosition(existing, message, 10)).toBe(existing)
+    const updated = appendTrackPosition(existing, stationary, 10)
+    expect(updated).toEqual([first, stationary])
+  })
+
+  it('uses position timestamps rather than later non-position observations', () => {
+    const segments = buildTrackSegments([
+      point(0, 45),
+      point(10, 45.001),
+      { ...point(100, 45.001), position_seen_at: point(10, 45.001).seen_at },
+      point(110, 45.002),
+      point(120, 45.003),
+    ], start + 200_000, false)
+
+    expect(segments).toEqual([
+      { coordinates: [[45, -73], [45.001, -73]] },
+      { coordinates: [[45.002, -73], [45.003, -73]] },
     ])
   })
 

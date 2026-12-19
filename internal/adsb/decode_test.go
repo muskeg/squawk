@@ -180,6 +180,41 @@ func TestDecodeCapturedVelocity(t *testing.T) {
 	}
 }
 
+func TestDecodeVerticalRateWithoutHorizontalVelocity(t *testing.T) {
+	message := make([]byte, 14)
+	message[0], message[1], message[4] = 0x8d, 0x45, 19<<3|1
+	message[9] = 11 << 2
+	decoded, ok := Decode(message)
+	if !ok || decoded.Vertical == nil || *decoded.Vertical != 640 {
+		t.Fatalf("vertical rate = %v, ok=%v; want 640", decoded.Vertical, ok)
+	}
+	if decoded.Speed != nil || decoded.Heading != nil {
+		t.Fatalf("unavailable horizontal velocity decoded: %#v", decoded)
+	}
+}
+
+func TestTrackerClearsReportedNavigationModes(t *testing.T) {
+	tracker := NewTracker()
+	for _, step := range []struct {
+		frame string
+		want  bool
+	}{
+		{"8DC0618CEB178888015F802FF1E4", true},
+		{"8DC0618CEB178888015E0026FAA4", true},
+		{"8DC0618CEB178888015F0028F724", false},
+	} {
+		message, err := hex.DecodeString(step.frame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tracker.Process(message, nil)
+		aircraft, ok := tracker.Get("C0618C")
+		if !ok || (len(aircraft.NavModes) > 0) != step.want {
+			t.Fatalf("frame %s: aircraft=%+v, want modes=%v", step.frame, aircraft, step.want)
+		}
+	}
+}
+
 func TestDecodeCapturedType28Status(t *testing.T) {
 	message, err := hex.DecodeString("8DC0618CE1000F00000000F3DE1D")
 	if err != nil {

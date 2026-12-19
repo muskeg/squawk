@@ -43,6 +43,7 @@ import {
   parseISO8601,
 } from './dateTime'
 import {
+  appendTrackPosition,
   buildTrackBridge,
   buildTrackSegments,
   type TrackSegment,
@@ -848,23 +849,7 @@ export default function App() {
     if (selectedHex) {
       const selectedLive = liveAircraft.find((item) => item.hex === selectedHex)
       if (selectedLive && hasPosition(selectedLive)) {
-        const liveTimestamp = Date.parse(selectedLive.seen_at)
-        if (Number.isFinite(liveTimestamp)) {
-          setHistory((previous) => {
-            const last = previous[previous.length - 1]
-            const lastTimestamp = last ? Date.parse(last.seen_at) : -Infinity
-            if (liveTimestamp <= lastTimestamp) return previous
-            if (
-              last &&
-              last.latitude === selectedLive.latitude &&
-              last.longitude === selectedLive.longitude
-            ) {
-              return previous
-            }
-            const next = [...previous, selectedLive]
-            return next.length > 5000 ? next.slice(next.length - 5000) : next
-          })
-        }
+        setHistory((previous) => appendTrackPosition(previous, selectedLive, 5000))
       }
     }
 
@@ -874,21 +859,10 @@ export default function App() {
         const next: Record<string, HistoryPoint[]> = { ...previous }
         for (const item of liveAircraft) {
           if (!hasPosition(item)) continue
-          const liveTimestamp = Date.parse(item.seen_at)
-          if (!Number.isFinite(liveTimestamp)) continue
           const existing = next[item.hex] ?? []
-          const last = existing[existing.length - 1]
-          const lastTimestamp = last ? Date.parse(last.seen_at) : -Infinity
-          if (liveTimestamp <= lastTimestamp) continue
-          if (
-            last &&
-            last.latitude === item.latitude &&
-            last.longitude === item.longitude
-          ) {
-            continue
-          }
-          const updated = [...existing, item]
-          next[item.hex] = updated.length > 2500 ? updated.slice(updated.length - 2500) : updated
+          const updated = appendTrackPosition(existing, item, 2500)
+          if (updated === existing) continue
+          next[item.hex] = updated
           changed = true
         }
         return changed ? next : previous

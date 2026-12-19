@@ -13,7 +13,6 @@ import (
 
 const coverageSectors = 36
 const (
-	reanchorAfter       = 3
 	maxGroundSpeedKmh   = 100.0
 	minAirSpeedBoundKmh = 300.0
 	speedMargin         = 1.5
@@ -52,6 +51,7 @@ type Aircraft struct {
 	PositionSource       string    `json:"position_source,omitempty"`
 	RSSI                 *float64  `json:"rssi,omitempty"`
 	HasGlobalPosition    bool      `json:"-"`
+	AwaitGlobalPosition  bool      `json:"-"`
 	LastStoredAt         time.Time `json:"-"`
 	EvenCPRLat           *float64  `json:"-"`
 	EvenCPRLon           *float64  `json:"-"`
@@ -59,24 +59,26 @@ type Aircraft struct {
 	OddCPRLon            *float64  `json:"-"`
 	EvenCPRAt            time.Time `json:"-"`
 	OddCPRAt             time.Time `json:"-"`
+	CPRSurface           bool      `json:"-"`
 	LastPositionAt       time.Time `json:"-"`
+	RejectedGlobal       bool      `json:"-"`
 	RejectedLat          float64   `json:"-"`
 	RejectedLon          float64   `json:"-"`
-	RejectedCount        int       `json:"-"`
 }
 
 type Tracker struct {
-	mu              sync.RWMutex
-	aircraft        map[string]*Aircraft
-	receiverLat     float64
-	receiverLon     float64
-	hasReference    bool
-	feedConnected   bool
-	lastFeedFrameAt time.Time
-	feedFrames      uint64
-	modeSFrames     uint64
-	maxDistanceKm   float64
-	coverage        [coverageSectors]CoverageSector
+	mu                 sync.RWMutex
+	aircraft           map[string]*Aircraft
+	receiverLat        float64
+	receiverLon        float64
+	hasReference       bool
+	positionStaleAfter time.Duration
+	feedConnected      bool
+	lastFeedFrameAt    time.Time
+	feedFrames         uint64
+	modeSFrames        uint64
+	maxDistanceKm      float64
+	coverage           [coverageSectors]CoverageSector
 }
 
 type Reference struct {
@@ -108,13 +110,44 @@ type ReceiverStats struct {
 }
 
 func NewTracker(references ...Reference) *Tracker {
-	tracker := &Tracker{aircraft: make(map[string]*Aircraft)}
+	tracker := &Tracker{aircraft: make(map[string]*Aircraft), positionStaleAfter: 2 * time.Minute}
 	if len(references) > 0 {
 		tracker.receiverLat = references[0].Latitude
 		tracker.receiverLon = references[0].Longitude
 		tracker.hasReference = true
 	}
 	return tracker
+}
+
+func (t *Tracker) SetPositionStaleAfter(staleAfter time.Duration) {
+	if staleAfter <= 0 {
+		panic("position stale duration must be positive")
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.positionStaleAfter = staleAfter
+}
+
+func (t *Tracker) positionExpired(aircraft *Aircraft, now time.Time) bool {
+	return !aircraft.PositionSeenAt.IsZero() && now.Sub(aircraft.PositionSeenAt) > t.positionStaleAfter
+}
+
+func clearPosition(aircraft *Aircraft) {
+	aircraft.Latitude, aircraft.Longitude = nil, nil
+	aircraft.PositionSeenAt, aircraft.LastPositionAt = time.Time{}, time.Time{}
+	aircraft.PositionSource = ""
+	aircraft.HasGlobalPosition = false
+	aircraft.AwaitGlobalPosition = true
+	aircraft.RejectedGlobal = false
+	aircraft.EvenCPRLat, aircraft.EvenCPRLon = nil, nil
+	aircraft.OddCPRLat, aircraft.OddCPRLon = nil, nil
+	aircraft.EvenCPRAt, aircraft.OddCPRAt = time.Time{}, time.Time{}
+}
+
+func (t *Tracker) expirePosition(aircraft *Aircraft, now time.Time) {
+	if t.positionExpired(aircraft, now) {
+		clearPosition(aircraft)
+	}
 }
 
 func haversineKm(lat1, lon1, lat2, lon2 float64) float64 {
@@ -132,8 +165,12 @@ func (t *Tracker) Snapshot() []Aircraft {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	out := make([]Aircraft, 0, len(t.aircraft))
+	now := time.Now().UTC()
 	for _, aircraft := range t.aircraft {
 		copy := *aircraft
+		if t.positionExpired(&copy, now) {
+			clearPosition(&copy)
+		}
 		out = append(out, copy)
 	}
 	return out
@@ -147,6 +184,9 @@ func (t *Tracker) Get(hexCode string) (*Aircraft, bool) {
 		return nil, false
 	}
 	copy := *aircraft
+	if t.positionExpired(&copy, time.Now().UTC()) {
+		clearPosition(&copy)
+	}
 	return &copy, true
 }
 
@@ -181,8 +221,9 @@ func (t *Tracker) ReceiverStats() ReceiverStats {
 	defer t.mu.RUnlock()
 	coverage := make([]CoverageSector, 0, coverageSectors)
 	positioned := 0
+	now := time.Now().UTC()
 	for _, aircraft := range t.aircraft {
-		if aircraft.Latitude != nil && aircraft.Longitude != nil {
+		if aircraft.Latitude != nil && aircraft.Longitude != nil && !t.positionExpired(aircraft, now) {
 			positioned++
 		}
 	}
@@ -248,6 +289,7 @@ func (t *Tracker) ProcessWithSignal(msg []byte, rawSignal byte, hasSignal bool, 
 		aircraft = &Aircraft{Hex: decoded.Hex}
 		t.aircraft[decoded.Hex] = aircraft
 	}
+	t.expirePosition(aircraft, now)
 	aircraft.SeenAt = now
 	aircraft.Messages++
 	if hasSignal {
@@ -293,7 +335,7 @@ func (t *Tracker) ProcessWithSignal(msg []byte, rawSignal byte, hasSignal bool, 
 	if decoded.QNH != nil {
 		aircraft.QNH = decoded.QNH
 	}
-	if len(decoded.NavModes) > 0 {
+	if decoded.NavModes != nil {
 		aircraft.NavModes = decoded.NavModes
 	}
 	if decoded.Emergency != "" {
@@ -329,6 +371,7 @@ func (t *Tracker) ProcessWithSignal(msg []byte, rawSignal byte, hasSignal bool, 
 		aircraft.PositionSource = source
 		aircraft.LastPositionAt = now
 		aircraft.HasGlobalPosition = aircraft.HasGlobalPosition || source == "global"
+		aircraft.AwaitGlobalPosition = false
 		t.noteCoverage(aircraft, lat, lon)
 	}
 	shouldStore := aircraft.LastStoredAt.IsZero() || now.Sub(aircraft.LastStoredAt) >= time.Second
@@ -359,6 +402,7 @@ func (t *Tracker) ProcessWithSignal(msg []byte, rawSignal byte, hasSignal bool, 
 			GVA:                  snapshot.GVA,
 			SDA:                  snapshot.SDA,
 			PositionSource:       snapshot.PositionSource,
+			PositionSeenAt:       snapshot.PositionSeenAt,
 			RSSI:                 snapshot.RSSI,
 			OnGround:             snapshot.OnGround,
 			SeenAt:               now,
@@ -405,6 +449,13 @@ func (t *Tracker) noteCoverage(aircraft *Aircraft, latitude, longitude float64) 
 }
 
 func (t *Tracker) decodePosition(aircraft *Aircraft, decoded Decoded, now time.Time) (float64, float64, string) {
+	hasCPR := decoded.CPREven != nil || decoded.CPROdd != nil
+	if hasCPR && aircraft.CPRSurface != aircraft.OnGround {
+		aircraft.EvenCPRLat, aircraft.EvenCPRLon = nil, nil
+		aircraft.OddCPRLat, aircraft.OddCPRLon = nil, nil
+		aircraft.EvenCPRAt, aircraft.OddCPRAt = time.Time{}, time.Time{}
+		aircraft.CPRSurface = aircraft.OnGround
+	}
 	if decoded.CPREven != nil && decoded.CPREvenLat != nil {
 		aircraft.EvenCPRLat = decoded.CPREvenLat
 		aircraft.EvenCPRLon = decoded.CPREven
@@ -439,40 +490,45 @@ func (t *Tracker) decodePosition(aircraft *Aircraft, decoded Decoded, now time.T
 			hasReference = true
 		}
 		if hasReference {
-			localLat, localLon, localOK = decodeWithReference(format, cprLat, cprLon, refLat, refLon)
+			span := 360.0
+			if aircraft.OnGround {
+				span = 90
+			}
+			localLat, localLon, localOK = decodeLocalCPR(format, cprLat, cprLon, refLat, refLon, span)
 			localOK = localOK && t.positionPlausible(aircraft, localLat, localLon, now)
 		}
 	}
 
 	var globalLat, globalLon float64
 	globalOK := false
-	if format >= 0 && aircraft.EvenCPRLat != nil && aircraft.OddCPRLat != nil &&
+	if format >= 0 && !aircraft.OnGround && aircraft.EvenCPRLat != nil && aircraft.OddCPRLat != nil &&
 		pairGap <= 10*time.Second &&
 		now.Sub(aircraft.EvenCPRAt) <= 10*time.Second &&
 		now.Sub(aircraft.OddCPRAt) <= 10*time.Second {
 		evenIsNewer := aircraft.EvenCPRAt.After(aircraft.OddCPRAt)
 		globalLat, globalLon, globalOK = decodeGlobal(*aircraft.EvenCPRLat, *aircraft.EvenCPRLon,
 			*aircraft.OddCPRLat, *aircraft.OddCPRLon, evenIsNewer)
-		if globalOK && !t.positionPlausible(aircraft, globalLat, globalLon, now) {
-			// A first bad fix would otherwise reject every correct position until
-			// the speed window opens. Re-anchor on repeated consistent global fixes.
-			if aircraft.RejectedCount > 0 && haversineKm(aircraft.RejectedLat, aircraft.RejectedLon, globalLat, globalLon) <= 5 {
-				aircraft.RejectedCount++
-			} else {
-				aircraft.RejectedCount = 1
+		if globalOK {
+			repeatedRejection := aircraft.RejectedGlobal &&
+				haversineKm(aircraft.RejectedLat, aircraft.RejectedLon, globalLat, globalLon) <= 5
+			if repeatedRejection || !t.positionPlausible(aircraft, globalLat, globalLon, now) {
+				aircraft.RejectedGlobal = true
+				aircraft.RejectedLat, aircraft.RejectedLon = globalLat, globalLon
+				return 0, 0, ""
 			}
-			aircraft.RejectedLat, aircraft.RejectedLon = globalLat, globalLon
-			if aircraft.RejectedCount >= reanchorAfter {
-				aircraft.Latitude, aircraft.Longitude = nil, nil
-				aircraft.RejectedCount = 0
-			} else {
-				globalOK = false
-			}
-		} else if globalOK {
-			aircraft.RejectedCount = 0
+			aircraft.RejectedGlobal = false
 		}
 	}
 
+	if aircraft.RejectedGlobal {
+		return 0, 0, ""
+	}
+	if aircraft.AwaitGlobalPosition && !aircraft.OnGround {
+		if globalOK {
+			return globalLat, globalLon, "global"
+		}
+		return 0, 0, ""
+	}
 	if globalOK && (!localOK || haversineKm(globalLat, globalLon, localLat, localLon) <= 5) {
 		return globalLat, globalLon, "global"
 	}
@@ -520,7 +576,7 @@ func (t *Tracker) PositionedCount() int {
 	defer t.mu.RUnlock()
 	count := 0
 	for _, aircraft := range t.aircraft {
-		if aircraft.Latitude != nil && aircraft.Longitude != nil {
+		if aircraft.Latitude != nil && aircraft.Longitude != nil && !t.positionExpired(aircraft, time.Now().UTC()) {
 			count++
 		}
 	}

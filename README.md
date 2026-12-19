@@ -30,7 +30,7 @@ Defaults live in [`.env.example`](.env.example). These are the settings most ins
 | `DATA_DIR` | Directory for persistent data | `/data` |
 | `DATABASE_PATH` | Optional database file path | `$DATA_DIR/squawk.db` |
 | `MAX_DATABASE_GB` | History size limit; oldest observations are pruned at the limit | `10` |
-| `STALE_AFTER_SECONDS` | How long an aircraft stays in the live view without updates | `120` |
+| `STALE_AFTER_SECONDS` | How long aircraft and their last positions remain visible without corresponding updates | `120` |
 | `RECEIVER_LAT` / `RECEIVER_LON` | Initial map center | `45.5017`, `-73.5673` |
 | `MAX_RANGE_KM` | Range circle and initial map scale; not a reception limit | `800` |
 | `ADSBDB_BASE_URL` | Metadata API endpoint | `https://api.adsbdb.com` |
@@ -51,7 +51,9 @@ flowchart LR
     A --> F[React + Leaflet UI]
 ```
 
-The backend decodes the feed and combines messages for each ICAO address. It saves periodic snapshots to SQLite and prunes the oldest history when the configured size limit is reached. Position jumps inconsistent with the observed elapsed time are excluded from trajectories and receiver range statistics; `MAX_RANGE_KM` only controls display scale. Metadata lookups are cached too, so previously fetched details can still be shown if adsbdb is unavailable.
+The backend decodes the feed and combines messages for each ICAO address. It saves periodic snapshots to SQLite and prunes the oldest history when the configured size limit is reached. Position jumps inconsistent with the observed elapsed time are rejected; repeated rejected positions are held until the old position expires. `MAX_RANGE_KM` only controls display scale. The coverage footprint resets when the service restarts. Surface positions use a nearby receiver or aircraft position as their CPR reference. Metadata lookups are cached too, so previously fetched details can still be shown if adsbdb is unavailable.
+
+On the first start after this update, existing observation timestamps are normalized for accurate playback; large databases may take longer to open. Earlier snapshots do not contain separate position timestamps, so their position age cannot be reconstructed.
 
 ADS-B only includes fields an aircraft transmits; it does not reveal full cockpit or flight-management settings. Squawk marks unavailable data rather than filling it in.
 

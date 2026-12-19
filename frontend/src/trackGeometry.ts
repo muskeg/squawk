@@ -7,6 +7,7 @@ type TrackPoint = {
   latitude?: number
   longitude?: number
   seen_at: string
+  position_seen_at?: string
 }
 
 const EARTH_RADIUS_KM = 6371
@@ -33,6 +34,16 @@ function hasPosition(point: TrackPoint): point is TrackPoint & {
   return Number.isFinite(point.latitude) && Number.isFinite(point.longitude)
 }
 
+export function appendTrackPosition<T extends TrackPoint>(points: T[], next: T, limit: number): T[] {
+  const timestamp = Date.parse(next.position_seen_at ?? next.seen_at)
+  if (!Number.isFinite(timestamp)) return points
+  const last = points[points.length - 1]
+  const lastTimestamp = last ? Date.parse(last.position_seen_at ?? last.seen_at) : -Infinity
+  if (timestamp <= lastTimestamp) return points
+  const updated = [...points, next]
+  return updated.length > limit ? updated.slice(updated.length - limit) : updated
+}
+
 export function buildTrackSegments(
   points: TrackPoint[],
   displayTime: number,
@@ -40,20 +51,20 @@ export function buildTrackSegments(
 ) {
   const valid = points
     .filter(hasPosition)
-    .map((point) => ({ ...point, timestamp: Date.parse(point.seen_at) }))
+    .map((point) => ({
+      ...point,
+      observationTime: Date.parse(point.seen_at),
+      timestamp: Date.parse(point.position_seen_at ?? point.seen_at),
+    }))
     .filter((point) =>
-      Number.isFinite(point.timestamp) && (isLive || point.timestamp <= displayTime),
+      Number.isFinite(point.timestamp) && Number.isFinite(point.observationTime) &&
+      (isLive || point.observationTime <= displayTime),
     )
     .sort((left, right) => left.timestamp - right.timestamp)
     .map((point) => ({
       point: [point.latitude, point.longitude] as TrackCoordinate,
       timestamp: point.timestamp,
     }))
-    .filter((entry, index, entries) =>
-      index === 0 ||
-      entry.point[0] !== entries[index - 1].point[0] ||
-      entry.point[1] !== entries[index - 1].point[1],
-    )
     .filter((entry, index, entries) => {
       const previous = entries[index - 1]
       const following = entries[index + 1]
@@ -81,6 +92,10 @@ export function buildTrackSegments(
     if (previous) {
       const elapsedSeconds = Math.max(0, (point.timestamp - previous.timestamp) / 1000)
       if (elapsedSeconds > MAX_GAP_SECONDS) finishSegment()
+      else if (point.point[0] === previous.point[0] && point.point[1] === previous.point[1]) {
+        previous.timestamp = point.timestamp
+        continue
+      }
     }
     segment.push(point)
   }

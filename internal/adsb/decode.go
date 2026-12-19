@@ -195,18 +195,22 @@ func decodeGlobal(evenLat, evenLon, oddLat, oddLon float64, evenIsNewer bool) (f
 }
 
 func decodeWithReference(cprFormat int, cprLat, cprLon float64, latRef, lonRef float64) (float64, float64, bool) {
+	return decodeLocalCPR(cprFormat, cprLat, cprLon, latRef, lonRef, 360)
+}
+
+func decodeLocalCPR(cprFormat int, cprLat, cprLon float64, latRef, lonRef, span float64) (float64, float64, bool) {
 	cprLat /= 131072.0
 	cprLon /= 131072.0
-	dLat := 360.0 / 59.0
+	dLat := span / 59.0
 	if cprFormat == 0 {
-		dLat = 360.0 / 60.0
+		dLat = span / 60.0
 	}
 	j := math.Floor(0.5 + latRef/dLat - cprLat)
 	lat := dLat * (j + cprLat)
 	ni := cprNL(lat) - float64(cprFormat)
-	dLon := 360.0
+	dLon := span
 	if ni > 0 {
-		dLon = 360.0 / ni
+		dLon = span / ni
 	}
 	m := math.Floor(0.5 + lonRef/dLon - cprLon)
 	lon := dLon * (m + cprLon)
@@ -247,26 +251,25 @@ func decodeVelocity(message []byte, decoded *Decoded) {
 		nsRaw := int(message[7]&0x7f)<<3 | int(message[8]>>5)
 		ewRate := ewRaw - 1
 		nsRate := nsRaw - 1
-		if ewRate < 0 || nsRate < 0 {
-			return
+		if ewRate >= 0 && nsRate >= 0 {
+			if ewSign == 1 {
+				ewRate = -ewRate
+			}
+			if nsSign == 1 {
+				nsRate = -nsRate
+			}
+			speedKnots := math.Hypot(float64(ewRate), float64(nsRate))
+			if subType == 2 {
+				speedKnots *= 4
+			}
+			speedKnots *= 1.852
+			heading := math.Atan2(float64(ewRate), float64(nsRate)) * 180 / math.Pi
+			if heading < 0 {
+				heading += 360
+			}
+			decoded.Speed = &speedKnots
+			decoded.Heading = &heading
 		}
-		if ewSign == 1 {
-			ewRate = -ewRate
-		}
-		if nsSign == 1 {
-			nsRate = -nsRate
-		}
-		speedKnots := math.Hypot(float64(ewRate), float64(nsRate))
-		if subType == 2 {
-			speedKnots *= 4
-		}
-		speedKnots *= 1.852
-		heading := math.Atan2(float64(ewRate), float64(nsRate)) * 180 / math.Pi
-		if heading < 0 {
-			heading += 360
-		}
-		decoded.Speed = &speedKnots
-		decoded.Heading = &heading
 	}
 	verticalRaw := int(message[8]&0x07)<<6 | int(message[9]>>2)
 	verticalAvailable := verticalRaw != 0
@@ -466,6 +469,7 @@ func decodeTargetStatus(message []byte, decoded *Decoded) {
 		decoded.NICBaro = &nicBaro
 		decoded.SIL = &sil
 		if getMEBits(message, 47, 47) == 1 {
+			decoded.NavModes = []string{}
 			modeBits := getMEBits(message, 48, 54)
 			if modeBits&(1<<6) != 0 {
 				decoded.NavModes = append(decoded.NavModes, "autopilot")

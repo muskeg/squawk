@@ -61,6 +61,11 @@ function trackTime(point: Aircraft) {
   return Number.isFinite(time) ? time : 0
 }
 
+function positionTime(point: Aircraft) {
+  const time = Date.parse(point.position_seen_at ?? point.seen_at)
+  return Number.isFinite(time) ? time : 0
+}
+
 function latestPoint(track: PositionedHistoryPoint[], at: number) {
   let low = 0
   let high = track.length - 1
@@ -242,10 +247,10 @@ function drawFrame(
     for (let index = 0; index < end; index += 1) {
       const point = track.points[index]
       const previous = track.points[index - 1]
-      if (previous && trackTime(point) - trackTime(previous) > 10 * 60_000) previousPosition = undefined
+      if (previous && positionTime(point) - positionTime(previous) > 10 * 60_000) previousPosition = undefined
       const position = projectPoint(point.latitude, point.longitude, options.zoom, options.width, options.height, options.center)
       if (previousPosition) {
-        const age = Math.max(0, at - trackTime(point))
+        const age = Math.max(0, at - positionTime(point))
         const opacity = Math.max(0, 0.68 * (1 - age / (10 * 60_000)))
         if (opacity > 0) {
           context.save()
@@ -266,7 +271,7 @@ function drawFrame(
 
   for (const track of tracks) {
     const point = latestPoint(track.points, at)
-    if (point && at - trackTime(point) <= options.staleAfterMs) {
+    if (point && at - positionTime(point) <= options.staleAfterMs) {
       drawAircraft(context, point, options, glyphs)
     }
   }

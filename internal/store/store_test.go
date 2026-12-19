@@ -140,6 +140,100 @@ func TestHistoryNormalizesObservationTimesToUTC(t *testing.T) {
 	}
 }
 
+func TestObservationTimeMigrationAndPlaybackBoundaries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{
+		"2026-01-01T12:00:00Z",
+		"2026-01-01T12:00:00.5Z",
+		"2026-01-01T12:00:00.500001Z",
+	} {
+		if _, err := st.db.Exec("INSERT INTO observations(hex, seen_at) VALUES (?, ?)", "ABC123", value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.db.Exec("DELETE FROM schema_migrations WHERE version=2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	at := start.Add(500 * time.Millisecond)
+	points, err := st.At(at, time.Minute)
+	if err != nil || len(points) != 1 || !points[0].SeenAt.Equal(at) {
+		t.Fatalf("playback points = %+v, error=%v", points, err)
+	}
+	points, err = st.History("ABC123", start, at, 10)
+	if err != nil || len(points) != 2 || !points[0].SeenAt.Equal(start) || !points[1].SeenAt.Equal(at) {
+		t.Fatalf("history points = %+v, error=%v", points, err)
+	}
+	tracks, err := st.Histories([]string{"ABC123"}, at, at, 10)
+	if err != nil || len(tracks["ABC123"]) != 1 || !tracks["ABC123"][0].SeenAt.Equal(at) {
+		t.Fatalf("track points = %+v, error=%v", tracks, err)
+	}
+}
+
+func TestPlaybackExpiresPositionSeparatelyFromMessages(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	lat, lon := 45.5, -73.5
+	if err := st.InsertObservation(Observation{
+		Hex: "ABC123", Latitude: &lat, Longitude: &lon,
+		PositionSeenAt: start, PositionSource: "global", SeenAt: start.Add(5 * time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		at   time.Time
+		want bool
+	}{
+		{start.Add(10 * time.Second), true},
+		{start.Add(11 * time.Second), false},
+	} {
+		points, err := st.At(test.at, 10*time.Second)
+		if err != nil || len(points) != 1 || (points[0].Latitude != nil) != test.want {
+			t.Fatalf("At(%s) = %+v, error=%v; want position=%v", test.at, points, err, test.want)
+		}
+	}
+}
+
+func TestMaxDistanceUsesPositionTimeInsteadOfSnapshotTime(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	near, far, lon := 45.0, 45.01, -73.0
+	for _, obs := range []Observation{
+		{Hex: "ABC123", Latitude: &near, Longitude: &lon, PositionSource: "global", PositionSeenAt: start, SeenAt: start},
+		{Hex: "ABC123", Latitude: &near, Longitude: &lon, PositionSource: "global", PositionSeenAt: start, SeenAt: start.Add(19 * time.Second)},
+		{Hex: "ABC123", Latitude: &far, Longitude: &lon, PositionSource: "global", PositionSeenAt: start.Add(20 * time.Second), SeenAt: start.Add(20 * time.Second)},
+	} {
+		if err := st.InsertObservation(obs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	distance, err := st.MaxDistanceFrom(45, -73)
+	if err != nil || distance < 1 {
+		t.Fatalf("max distance = %f km, error=%v", distance, err)
+	}
+}
+
 func TestHistoryLimitKeepsNewestPointsInChronologicalOrder(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

@@ -43,6 +43,7 @@ type Observation struct {
 	GVA                  *int
 	SDA                  *int
 	PositionSource       string
+	PositionSeenAt       time.Time
 	RSSI                 *float64
 	OnGround             bool
 	SeenAt               time.Time
@@ -110,6 +111,7 @@ func Open(path string) (*Store, error) {
 		gva INTEGER,
 		sda INTEGER,
 		position_source TEXT,
+		position_seen_at TEXT,
 		rssi REAL,
 		on_ground INTEGER NOT NULL DEFAULT 0,
 		seen_at TEXT NOT NULL,
@@ -160,6 +162,7 @@ func (s *Store) migrate() error {
 		"gva":                    "INTEGER",
 		"sda":                    "INTEGER",
 		"position_source":        "TEXT",
+		"position_seen_at":       "TEXT",
 		"rssi":                   "REAL",
 	}
 	for name, columnType := range columns {
@@ -177,7 +180,56 @@ func (s *Store) migrate() error {
 		"INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (1, ?)",
 		time.Now().UTC().Format(time.RFC3339Nano),
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.normalizeObservationTimes()
+}
+
+const observationTimeLayout = "2006-01-02T15:04:05.000000000Z"
+
+func observationTime(value time.Time) string {
+	return value.UTC().Format(observationTimeLayout)
+}
+
+func (s *Store) normalizeObservationTimes() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var applied bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = 2)").Scan(&applied); err != nil {
+		return err
+	}
+	if applied {
+		return tx.Commit()
+	}
+	var invalid int
+	if err := tx.QueryRow(`
+		SELECT COUNT(*) FROM observations WHERE NOT (
+			seen_at GLOB '????-??-??T??:??:??Z'
+			OR (seen_at GLOB '????-??-??T??:??:??.*Z'
+				AND length(seen_at) BETWEEN 22 AND 30
+				AND substr(seen_at, 21, length(seen_at)-21) NOT GLOB '*[^0-9]*')
+		)`).Scan(&invalid); err != nil {
+		return err
+	}
+	if invalid != 0 {
+		return fmt.Errorf("normalize observation times: %d timestamps are not UTC RFC3339", invalid)
+	}
+	if _, err := tx.Exec(`
+		UPDATE observations SET seen_at =
+			substr(seen_at, 1, 19) || '.' ||
+			substr(CASE WHEN substr(seen_at, 20, 1) = '.'
+				THEN substr(seen_at, 21, length(seen_at)-21) ELSE '' END || '000000000', 1, 9) || 'Z'
+		WHERE length(seen_at) != 30`); err != nil {
+		return fmt.Errorf("normalize observation times: %w", err)
+	}
+	if _, err := tx.Exec("INSERT INTO schema_migrations(version, applied_at) VALUES (2, ?)", time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) columnExists(table, column string) (bool, error) {
@@ -267,8 +319,8 @@ const insertObservationSQL = `
 		geometric_altitude, selected_altitude_mcp, selected_altitude_fms,
 		selected_heading, target_altitude_source, qnh_hpa, speed, heading,
 		vertical_rate, nav_modes, emergency, adsb_version, nacp, nic_baro,
-		sil, gva, sda, position_source, rssi, on_ground, seen_at, raw_hex
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		sil, gva, sda, position_source, position_seen_at, rssi, on_ground, seen_at, raw_hex
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 type sqlExecer interface {
 	Exec(query string, args ...any) (sql.Result, error)
@@ -279,6 +331,10 @@ func insertObservation(execer sqlExecer, obs Observation) error {
 	if err != nil {
 		return fmt.Errorf("encode navigation modes: %w", err)
 	}
+	positionSeenAt := ""
+	if !obs.PositionSeenAt.IsZero() {
+		positionSeenAt = observationTime(obs.PositionSeenAt)
+	}
 	_, err = execer.Exec(insertObservationSQL,
 		obs.Hex, nullableString(obs.Callsign), nullableInt(obs.Category), nullableString(obs.Squawk),
 		obs.Latitude, obs.Longitude, obs.Altitude, obs.GeometricAltitude,
@@ -286,8 +342,8 @@ func insertObservation(execer sqlExecer, obs Observation) error {
 		nullableString(obs.TargetAltitudeSource), obs.QNH, obs.Speed, obs.Heading,
 		obs.VerticalRate, nullableJSON(navModes), nullableString(obs.Emergency),
 		obs.ADSBVersion, obs.NACP, obs.NICBaro, obs.SIL, obs.GVA, obs.SDA,
-		nullableString(obs.PositionSource), obs.RSSI, boolInt(obs.OnGround),
-		obs.SeenAt.UTC().Format(time.RFC3339Nano), nullableString(obs.RawHex),
+		nullableString(obs.PositionSource), nullableString(positionSeenAt), obs.RSSI, boolInt(obs.OnGround),
+		observationTime(obs.SeenAt), nullableString(obs.RawHex),
 	)
 	return err
 }
@@ -478,35 +534,36 @@ func (s *Store) prune(maxBytes int64) {
 }
 
 type HistoryPoint struct {
-	Hex                  string    `json:"hex"`
-	Callsign             string    `json:"callsign,omitempty"`
-	Category             int       `json:"category,omitempty"`
-	Squawk               string    `json:"squawk,omitempty"`
-	Latitude             *float64  `json:"latitude,omitempty"`
-	Longitude            *float64  `json:"longitude,omitempty"`
-	Altitude             *int      `json:"altitude,omitempty"`
-	GeometricAltitude    *int      `json:"geometric_altitude,omitempty"`
-	Speed                *float64  `json:"speed,omitempty"`
-	Heading              *float64  `json:"heading,omitempty"`
-	VerticalRate         *int      `json:"vertical_rate,omitempty"`
-	SelectedAltitudeMCP  *int      `json:"selected_altitude_mcp,omitempty"`
-	SelectedAltitudeFMS  *int      `json:"selected_altitude_fms,omitempty"`
-	SelectedHeading      *float64  `json:"selected_heading,omitempty"`
-	TargetAltitudeSource string    `json:"target_altitude_source,omitempty"`
-	QNH                  *float64  `json:"qnh_hpa,omitempty"`
-	NavModes             []string  `json:"nav_modes,omitempty"`
-	Emergency            string    `json:"emergency,omitempty"`
-	ADSBVersion          *int      `json:"adsb_version,omitempty"`
-	NACP                 *int      `json:"nacp,omitempty"`
-	NICBaro              *int      `json:"nic_baro,omitempty"`
-	SIL                  *int      `json:"sil,omitempty"`
-	GVA                  *int      `json:"gva,omitempty"`
-	SDA                  *int      `json:"sda,omitempty"`
-	PositionSource       string    `json:"position_source,omitempty"`
-	RSSI                 *float64  `json:"rssi,omitempty"`
-	OnGround             bool      `json:"on_ground"`
-	SeenAt               time.Time `json:"seen_at"`
-	Messages             int       `json:"messages"`
+	Hex                  string     `json:"hex"`
+	Callsign             string     `json:"callsign,omitempty"`
+	Category             int        `json:"category,omitempty"`
+	Squawk               string     `json:"squawk,omitempty"`
+	Latitude             *float64   `json:"latitude,omitempty"`
+	Longitude            *float64   `json:"longitude,omitempty"`
+	Altitude             *int       `json:"altitude,omitempty"`
+	GeometricAltitude    *int       `json:"geometric_altitude,omitempty"`
+	Speed                *float64   `json:"speed,omitempty"`
+	Heading              *float64   `json:"heading,omitempty"`
+	VerticalRate         *int       `json:"vertical_rate,omitempty"`
+	SelectedAltitudeMCP  *int       `json:"selected_altitude_mcp,omitempty"`
+	SelectedAltitudeFMS  *int       `json:"selected_altitude_fms,omitempty"`
+	SelectedHeading      *float64   `json:"selected_heading,omitempty"`
+	TargetAltitudeSource string     `json:"target_altitude_source,omitempty"`
+	QNH                  *float64   `json:"qnh_hpa,omitempty"`
+	NavModes             []string   `json:"nav_modes,omitempty"`
+	Emergency            string     `json:"emergency,omitempty"`
+	ADSBVersion          *int       `json:"adsb_version,omitempty"`
+	NACP                 *int       `json:"nacp,omitempty"`
+	NICBaro              *int       `json:"nic_baro,omitempty"`
+	SIL                  *int       `json:"sil,omitempty"`
+	GVA                  *int       `json:"gva,omitempty"`
+	SDA                  *int       `json:"sda,omitempty"`
+	PositionSource       string     `json:"position_source,omitempty"`
+	PositionSeenAt       *time.Time `json:"position_seen_at,omitempty"`
+	RSSI                 *float64   `json:"rssi,omitempty"`
+	OnGround             bool       `json:"on_ground"`
+	SeenAt               time.Time  `json:"seen_at"`
+	Messages             int        `json:"messages"`
 }
 
 const historyColumns = `
@@ -514,7 +571,7 @@ const historyColumns = `
 	geometric_altitude, selected_altitude_mcp, selected_altitude_fms,
 	selected_heading, target_altitude_source, qnh_hpa, speed, heading,
 	vertical_rate, nav_modes, emergency, adsb_version, nacp, nic_baro,
-	sil, gva, sda, position_source, rssi, on_ground, seen_at
+	sil, gva, sda, position_source, position_seen_at, rssi, on_ground, seen_at
 `
 
 func (s *Store) History(hexCode string, from, to time.Time, limit int) ([]HistoryPoint, error) {
@@ -530,8 +587,8 @@ func (s *Store) History(hexCode string, from, to time.Time, limit int) ([]Histor
 	rows, err := s.db.Query(
 		query,
 		hexCode,
-		from.UTC().Format(time.RFC3339Nano),
-		to.UTC().Format(time.RFC3339Nano),
+		observationTime(from),
+		observationTime(to),
 		limit,
 	)
 	if err != nil {
@@ -570,8 +627,8 @@ func (s *Store) Histories(hexCodes []string, from, to time.Time, limit int) (map
 		hexFilter = "WHERE "
 	}
 	args = append(args,
-		from.UTC().Format(time.RFC3339Nano),
-		to.UTC().Format(time.RFC3339Nano),
+		observationTime(from),
+		observationTime(to),
 		limit,
 	)
 	query := `
@@ -635,15 +692,26 @@ func (s *Store) At(at time.Time, staleAfter time.Duration) ([]HistoryPoint, erro
 		ORDER BY observation.hex`
 	rows, err := s.db.Query(
 		query,
-		at.UTC().Format(time.RFC3339Nano),
-		at.Add(-staleAfter).UTC().Format(time.RFC3339Nano),
-		at.UTC().Format(time.RFC3339Nano),
-		at.Add(-staleAfter).UTC().Format(time.RFC3339Nano),
+		observationTime(at),
+		observationTime(at.Add(-staleAfter)),
+		observationTime(at),
+		observationTime(at.Add(-staleAfter)),
 	)
 	if err != nil {
 		return nil, err
 	}
-	return scanHistoryRows(rows)
+	points, err := scanHistoryRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	for index := range points {
+		point := &points[index]
+		if point.PositionSeenAt != nil && at.Sub(*point.PositionSeenAt) > staleAfter {
+			point.Latitude, point.Longitude = nil, nil
+			point.PositionSource = ""
+		}
+	}
+	return points, nil
 }
 
 func qualifiedHistoryColumns(alias string) string {
@@ -677,7 +745,7 @@ func (s *Store) Bounds() (time.Time, time.Time, error) {
 
 func (s *Store) MaxDistanceFrom(latitude, longitude float64) (float64, error) {
 	rows, err := s.db.Query(`
-		SELECT hex, latitude, longitude, position_source, seen_at
+		SELECT hex, latitude, longitude, position_source, seen_at, position_seen_at
 		FROM observations
 		WHERE latitude IS NOT NULL AND longitude IS NOT NULL
 		ORDER BY hex, seen_at, id`)
@@ -696,7 +764,7 @@ func (s *Store) MaxDistanceFrom(latitude, longitude float64) (float64, error) {
 	maxDistance := 0.0
 	for rows.Next() {
 		var hexCode string
-		var positionSource sql.NullString
+		var positionSource, positionSeenAt sql.NullString
 		var seenAtValue string
 		var aircraftLatitude, aircraftLongitude float64
 		if err := rows.Scan(
@@ -705,8 +773,12 @@ func (s *Store) MaxDistanceFrom(latitude, longitude float64) (float64, error) {
 			&aircraftLongitude,
 			&positionSource,
 			&seenAtValue,
+			&positionSeenAt,
 		); err != nil {
 			return 0, err
+		}
+		if positionSeenAt.Valid {
+			seenAtValue = positionSeenAt.String
 		}
 		seenAt, err := time.Parse(time.RFC3339Nano, seenAtValue)
 		if err != nil {
@@ -722,6 +794,9 @@ func (s *Store) MaxDistanceFrom(latitude, longitude float64) (float64, error) {
 				aircraftLatitude,
 				aircraftLongitude,
 			)
+			if elapsed == 0 && movement == 0 {
+				continue
+			}
 			if elapsed <= 0 || movement/elapsed > MaxPositionSpeedKmh {
 				continue
 			}
@@ -767,7 +842,7 @@ func scanHistoryRows(rows *sql.Rows) ([]HistoryPoint, error) {
 	points := make([]HistoryPoint, 0)
 	for rows.Next() {
 		var point HistoryPoint
-		var callsign, squawk, targetSource, navModes, emergency, positionSource sql.NullString
+		var callsign, squawk, targetSource, navModes, emergency, positionSource, positionSeenAt sql.NullString
 		var category sql.NullInt64
 		var onGround int
 		var seenAt string
@@ -777,7 +852,7 @@ func scanHistoryRows(rows *sql.Rows) ([]HistoryPoint, error) {
 			&point.SelectedAltitudeFMS, &point.SelectedHeading, &targetSource, &point.QNH,
 			&point.Speed, &point.Heading, &point.VerticalRate, &navModes, &emergency,
 			&point.ADSBVersion, &point.NACP, &point.NICBaro, &point.SIL, &point.GVA,
-			&point.SDA, &positionSource, &point.RSSI, &onGround, &seenAt,
+			&point.SDA, &positionSource, &positionSeenAt, &point.RSSI, &onGround, &seenAt,
 		); err != nil {
 			return nil, err
 		}
@@ -786,6 +861,14 @@ func scanHistoryRows(rows *sql.Rows) ([]HistoryPoint, error) {
 			return nil, fmt.Errorf("parse observation time %q: %w", seenAt, err)
 		}
 		point.SeenAt = parsed.UTC()
+		if positionSeenAt.Valid {
+			positionTime, err := time.Parse(time.RFC3339Nano, positionSeenAt.String)
+			if err != nil {
+				return nil, fmt.Errorf("parse position time %q: %w", positionSeenAt.String, err)
+			}
+			positionTime = positionTime.UTC()
+			point.PositionSeenAt = &positionTime
+		}
 		point.Callsign = callsign.String
 		point.Category = int(category.Int64)
 		point.Squawk = squawk.String

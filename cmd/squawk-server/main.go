@@ -70,14 +70,6 @@ func main() {
 			maxRangeKm = parsed
 		}
 	}
-	tracker := adsb.NewTracker(adsb.Reference{
-		Latitude: receiverLat, Longitude: receiverLon,
-	})
-
-	host := env("BEAST_HOST", "rajio.home.muskegg.com")
-	port := env("BEAST_PORT", "30005")
-	go adsb.Ingest(ctx, host+":"+port, tracker, st)
-
 	maxDatabaseGB := 10.0
 	if value := os.Getenv("MAX_DATABASE_GB"); value != "" {
 		if parsed, err := strconv.ParseFloat(value, 64); err == nil && parsed > 0 {
@@ -91,6 +83,13 @@ func main() {
 			staleAfter = time.Duration(parsed) * time.Second
 		}
 	}
+	tracker := adsb.NewTracker(adsb.Reference{
+		Latitude: receiverLat, Longitude: receiverLon,
+	})
+	tracker.SetPositionStaleAfter(staleAfter)
+	host := env("BEAST_HOST", "rajio.home.muskegg.com")
+	port := env("BEAST_PORT", "30005")
+	go adsb.Ingest(ctx, host+":"+port, tracker, st)
 	go tracker.Prune(ctx, staleAfter)
 	go st.PruneLoop(ctx, maxDatabaseBytes)
 
