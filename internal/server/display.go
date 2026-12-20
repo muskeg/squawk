@@ -91,10 +91,11 @@ func worldPixel(latitude, longitude float64) (float64, float64) {
 	return x, y
 }
 
-var aircraftOutline = []float64{
-	7, 0, 9, 0, 9, 5, 10, 5, 11, 6, 15, 8, 15, 10, 9, 10,
-	9, 13, 12, 14, 12, 16, 9, 15, 9, 18, 7, 18, 7, 15,
-	4, 16, 4, 14, 7, 13, 7, 10, 2, 11, 2, 9, 6, 7, 6, 5,
+var aircraftChevron = []float64{
+	8, 1,
+	14, 13,
+	8, 10,
+	2, 13,
 }
 
 func drawAircraftMarker(canvas *image.RGBA, centerX, centerY float64, heading *float64) {
@@ -108,10 +109,10 @@ func drawAircraftMarker(canvas *image.RGBA, centerX, centerY float64, heading *f
 		supersample = 4
 	)
 	temp := image.NewRGBA(image.Rect(0, 0, markerSize*supersample, markerSize*supersample))
-	points := make([]image.Point, 0, len(aircraftOutline)/2)
-	for i := 0; i < len(aircraftOutline); i += 2 {
-		px := aircraftOutline[i] - 8
-		py := aircraftOutline[i+1] - 9
+	points := make([]image.Point, 0, len(aircraftChevron)/2)
+	for i := 0; i < len(aircraftChevron); i += 2 {
+		px := aircraftChevron[i] - 8
+		py := aircraftChevron[i+1] - 8
 		rx := px*math.Cos(angle) - py*math.Sin(angle)
 		ry := px*math.Sin(angle) + py*math.Cos(angle)
 		points = append(points, image.Pt(
@@ -119,8 +120,7 @@ func drawAircraftMarker(canvas *image.RGBA, centerX, centerY float64, heading *f
 			int(math.Round((markerSize/2+ry)*supersample)),
 		))
 	}
-	fillPolygon(temp, points, color.RGBA{255, 252, 229, 255})
-	drawPolygonOutline(temp, points, color.RGBA{16, 25, 39, 255}, supersample)
+	fillPolygon(temp, points, color.RGBA{212, 240, 111, 255})
 
 	left := int(math.Round(centerX)) - markerSize/2
 	top := int(math.Round(centerY)) - markerSize/2
