@@ -87,7 +87,7 @@ export function DisplayPage({ mode }: DisplayPageProps) {
               >
                 <svg
                   viewBox="-2 -2 20 20"
-                  shapeRendering="crispEdges"
+                  shapeRendering="geometricPrecision"
                   style={{ transform: `rotate(${item.heading ?? 0}deg)` }}
                 >
                   <path d="M7 0h2v5h1v1l4 2v2L9 9v3l3 1v2l-3-1v2H7v-2l-3 1v-2l3-1V9l-5 1V8l4-2V5h1z" />
@@ -96,9 +96,6 @@ export function DisplayPage({ mode }: DisplayPageProps) {
             )
           })}
         </StaticPixelMap>
-        <a className="display-attribution" href="https://www.openstreetmap.org/copyright">
-          © OpenStreetMap contributors
-        </a>
       </div>
     </main>
   )

@@ -57,17 +57,6 @@ button, select { -webkit-tap-highlight-color: transparent; }
   filter: brightness(1.15) saturate(1.12);
   user-select: none;
 }
-.display-attribution {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  z-index: 6;
-  padding: 2px 4px;
-  color: #fff;
-  background: rgba(16, 25, 39, .85);
-  font: 12px/1.2 sans-serif;
-}
-.display-map-tiny .display-attribution { font-size: 10px; }
 .pixel-aircraft-marker {
   position: absolute;
   z-index: 5;
