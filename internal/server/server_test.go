@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -11,6 +12,36 @@ import (
 	"github.com/muskeg/squawk/internal/adsb"
 	"github.com/muskeg/squawk/internal/store"
 )
+
+func TestTinyDisplayReturnsPNG(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	handler := New(adsb.NewTracker(), st, Config{TinyMapPath: filepath.Join("..", "..", "frontend", "public", "pixel-maps", "montreal-tiny.png")})
+	request := httptest.NewRequest(http.MethodGet, "/tiny", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if got := response.Header().Get("Content-Type"); got != "image/png" {
+		t.Fatalf("Content-Type = %q, want image/png", got)
+	}
+	if got := response.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+	image, err := png.Decode(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := image.Bounds(); got.Dx() != 320 || got.Dy() != 240 {
+		t.Fatalf("PNG size = %dx%d, want 320x240", got.Dx(), got.Dy())
+	}
+}
 
 func TestAircraftAtTimestampUsesStoredSnapshot(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))

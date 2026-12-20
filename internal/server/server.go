@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"image"
 	"log"
 	"net/http"
 	"strconv"
@@ -24,12 +25,16 @@ type Config struct {
 	MaxDatabaseBytes int64
 	StaleAfter       time.Duration
 	ADSBDB           *adsbdb.Service
+	TinyMapPath      string
 }
 
 type Server struct {
 	tracker *adsb.Tracker
 	store   *store.Store
 	config  Config
+
+	tinyMapOnce sync.Once
+	tinyMap     image.Image
 
 	rangeMu         sync.Mutex
 	rangeKm         float64
@@ -65,6 +70,8 @@ func New(tracker *adsb.Tracker, st *store.Store, config Config) http.Handler {
 	mux.HandleFunc("/api/events", s.events)
 	mux.HandleFunc("/api/storage", s.storage)
 	mux.HandleFunc("/api/receiver", s.receiver)
+	mux.HandleFunc("/tiny", s.tinyDisplay)
+	mux.HandleFunc("/display/tiny", s.tinyDisplay)
 	return withCORS(mux)
 }
 
