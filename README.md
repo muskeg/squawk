@@ -21,6 +21,14 @@ docker compose up --build
 
 Set `BEAST_HOST` and `BEAST_PORT` in `.env` to your receiver, then open <http://localhost:8080>.
 
+## Dedicated displays
+
+- <http://localhost:8080/tiny> is a fixed 320x240 Montréal map with aircraft markers only.
+- <http://localhost:8080/portrait> is a fixed 1440x2560 map centered on Montréal–Trudeau airport (CYUL), with aircraft markers only.
+
+The `/display/tiny` and `/display/portrait` paths are also available. Their static maps use
+[OpenStreetMap data](https://www.openstreetmap.org/copyright), projected in Web Mercator.
+
 ## Settings
 
 Defaults live in [`.env.example`](.env.example). These are the settings most installations need:
