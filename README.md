@@ -24,7 +24,8 @@ Set `BEAST_HOST` and `BEAST_PORT` in `.env` to your receiver, then open <http://
 ## Dedicated displays
 
 - <http://localhost:8080/tiny> is a 320x240 Montréal map with aircraft markers only. Use `width` and `height`
-  query parameters for a native PNG size, for example `?width=160&height=120`.
+  query parameters for a native PNG size, for example `?width=160&height=120`. Use `marker_size` to set the
+  chevron size in pixels, for example `?width=160&height=120&marker_size=8`.
 - <http://localhost:8080/portrait> is a fixed 1440x2560 map centered on Montréal–Trudeau airport (CYUL), with aircraft markers only.
 
 The `/display/tiny` and `/display/portrait` paths are also available. Their static maps use

@@ -84,6 +84,45 @@ func TestTinyDisplayRejectsInvalidDimensions(t *testing.T) {
 	}
 }
 
+func TestTinyMarkerSizeDefaultsToResolutionScale(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/tiny?width=160&height=120", nil)
+	size, err := tinyMarkerSize(request, 160, 120)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size != 12 {
+		t.Fatalf("marker size = %d, want 12", size)
+	}
+}
+
+func TestTinyMarkerSizeSupportsEndpointParameter(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/tiny?width=160&height=120&marker_size=8", nil)
+	size, err := tinyMarkerSize(request, 160, 120)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size != 8 {
+		t.Fatalf("marker size = %d, want 8", size)
+	}
+}
+
+func TestTinyDisplayRejectsInvalidMarkerSize(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	handler := New(adsb.NewTracker(), st, Config{})
+	request := httptest.NewRequest(http.MethodGet, "/tiny?width=160&height=120&marker_size=0", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", response.Code)
+	}
+}
+
 func TestAircraftAtTimestampUsesStoredSnapshot(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

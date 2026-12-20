@@ -30,6 +30,11 @@ func (s *Server) tinyPNGDisplay(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	markerSize, err := tinyMarkerSize(r, width, height)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	canvas := image.NewRGBA(image.Rect(0, 0, width, height))
 	drawTinyMap(canvas, s.loadTinyPNGMap())
@@ -43,7 +48,7 @@ func (s *Server) tinyPNGDisplay(w http.ResponseWriter, r *http.Request) {
 		if x < -20 || x > float64(width)+20 || y < -20 || y > float64(height)+20 {
 			continue
 		}
-		drawAircraftMarkerSize(canvas, x, y, item.Heading, width, height)
+		drawAircraftMarkerSize(canvas, x, y, item.Heading, markerSize)
 	}
 
 	w.Header().Set("Content-Type", "image/png")
@@ -73,6 +78,25 @@ func parseTinyDimension(value string, fallback int, name string) (int, error) {
 	parsed, err := strconv.Atoi(value)
 	if err != nil || parsed < 1 || parsed > 4096 {
 		return 0, fmt.Errorf("%s must be between 1 and 4096", name)
+	}
+	return parsed, nil
+}
+
+func tinyMarkerSize(r *http.Request, width, height int) (int, error) {
+	value := r.URL.Query().Get("marker_size")
+	if value == "" {
+		value = r.URL.Query().Get("chevron_size")
+	}
+	if value == "" {
+		value = r.URL.Query().Get("size")
+	}
+	if value == "" {
+		scale := math.Min(float64(width)/tinyMapWidth, float64(height)/tinyMapHeight)
+		return int(math.Max(1, math.Round(24*scale))), nil
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed < 1 || parsed > 128 {
+		return 0, fmt.Errorf("marker size must be between 1 and 128")
 	}
 	return parsed, nil
 }
@@ -147,29 +171,26 @@ var aircraftChevron = []float64{
 }
 
 func drawAircraftMarker(canvas *image.RGBA, centerX, centerY float64, heading *float64) {
-	drawAircraftMarkerSize(canvas, centerX, centerY, heading, tinyMapWidth, tinyMapHeight)
+	drawAircraftMarkerSize(canvas, centerX, centerY, heading, 24)
 }
 
-func drawAircraftMarkerSize(canvas *image.RGBA, centerX, centerY float64, heading *float64, width, height int) {
+func drawAircraftMarkerSize(canvas *image.RGBA, centerX, centerY float64, heading *float64, markerSize int) {
 	angle := 0.0
 	if heading != nil {
 		angle = *heading * math.Pi / 180
 	}
 
-	const (
-		markerSize  = 24
-		supersample = 4
-	)
+	const supersample = 4
 	temp := image.NewRGBA(image.Rect(0, 0, markerSize*supersample, markerSize*supersample))
 	points := make([]image.Point, 0, len(aircraftChevron)/2)
 	for i := 0; i < len(aircraftChevron); i += 2 {
-		px := aircraftChevron[i] - 8
-		py := aircraftChevron[i+1] - 8
+		px := (aircraftChevron[i] - 8) * float64(markerSize) / 16
+		py := (aircraftChevron[i+1] - 8) * float64(markerSize) / 16
 		rx := px*math.Cos(angle) - py*math.Sin(angle)
 		ry := px*math.Sin(angle) + py*math.Cos(angle)
 		points = append(points, image.Pt(
-			int(math.Round((markerSize/2+rx)*supersample)),
-			int(math.Round((markerSize/2+ry)*supersample)),
+			int(math.Round((float64(markerSize)/2+rx)*supersample)),
+			int(math.Round((float64(markerSize)/2+ry)*supersample)),
 		))
 	}
 	fillPolygon(temp, points, color.RGBA{255, 140, 0, 255})
