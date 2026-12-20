@@ -43,6 +43,47 @@ func TestTinyDisplayReturnsPNG(t *testing.T) {
 	}
 }
 
+func TestTinyDisplayReturnsRequestedNativeSize(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	handler := New(adsb.NewTracker(), st, Config{TinyPNGMapPath: filepath.Join("..", "..", "frontend", "public", "pixel-maps", "montreal-tiny.png")})
+	request := httptest.NewRequest(http.MethodGet, "/tiny?width=160&height=120", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	image, err := png.Decode(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := image.Bounds(); got.Dx() != 160 || got.Dy() != 120 {
+		t.Fatalf("PNG size = %dx%d, want 160x120", got.Dx(), got.Dy())
+	}
+}
+
+func TestTinyDisplayRejectsInvalidDimensions(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	handler := New(adsb.NewTracker(), st, Config{})
+	request := httptest.NewRequest(http.MethodGet, "/tiny?width=0&height=120", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", response.Code)
+	}
+}
+
 func TestAircraftAtTimestampUsesStoredSnapshot(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

@@ -1,13 +1,14 @@
 package server
 
 import (
+	"fmt"
 	"image"
 	"image/color"
-	"image/draw"
 	"image/png"
 	"math"
 	"net/http"
 	"os"
+	"strconv"
 )
 
 const (
@@ -24,19 +25,25 @@ func (s *Server) tinyPNGDisplay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	canvas := image.NewRGBA(image.Rect(0, 0, tinyMapWidth, tinyMapHeight))
-	draw.Draw(canvas, canvas.Bounds(), s.loadTinyPNGMap(), image.Point{}, draw.Src)
+	width, height, err := tinyDimensions(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	canvas := image.NewRGBA(image.Rect(0, 0, width, height))
+	drawTinyMap(canvas, s.loadTinyPNGMap())
 
 	aircraft := s.tracker.Snapshot()
 	for _, item := range aircraft {
 		if item.Latitude == nil || item.Longitude == nil {
 			continue
 		}
-		x, y := projectTiny(*item.Latitude, *item.Longitude)
-		if x < -20 || x > tinyMapWidth+20 || y < -20 || y > tinyMapHeight+20 {
+		x, y := projectTinySize(*item.Latitude, *item.Longitude, width, height)
+		if x < -20 || x > float64(width)+20 || y < -20 || y > float64(height)+20 {
 			continue
 		}
-		drawAircraftMarker(canvas, x, y, item.Heading)
+		drawAircraftMarkerSize(canvas, x, y, item.Heading, width, height)
 	}
 
 	w.Header().Set("Content-Type", "image/png")
@@ -44,6 +51,42 @@ func (s *Server) tinyPNGDisplay(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if err := png.Encode(w, canvas); err != nil {
 		http.Error(w, "encode PNG", http.StatusInternalServerError)
+	}
+}
+
+func tinyDimensions(r *http.Request) (int, int, error) {
+	width, err := parseTinyDimension(r.URL.Query().Get("width"), tinyMapWidth, "width")
+	if err != nil {
+		return 0, 0, err
+	}
+	height, err := parseTinyDimension(r.URL.Query().Get("height"), tinyMapHeight, "height")
+	if err != nil {
+		return 0, 0, err
+	}
+	return width, height, nil
+}
+
+func parseTinyDimension(value string, fallback int, name string) (int, error) {
+	if value == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed < 1 || parsed > 4096 {
+		return 0, fmt.Errorf("%s must be between 1 and 4096", name)
+	}
+	return parsed, nil
+}
+
+func drawTinyMap(canvas *image.RGBA, source image.Image) {
+	dstWidth, dstHeight := canvas.Bounds().Dx(), canvas.Bounds().Dy()
+	srcBounds := source.Bounds()
+	srcWidth, srcHeight := srcBounds.Dx(), srcBounds.Dy()
+	for y := 0; y < dstHeight; y++ {
+		srcY := srcBounds.Min.Y + y*srcHeight/dstHeight
+		for x := 0; x < dstWidth; x++ {
+			srcX := srcBounds.Min.X + x*srcWidth/dstWidth
+			canvas.Set(x, y, source.At(srcX, srcY))
+		}
 	}
 }
 
@@ -83,6 +126,11 @@ func projectTiny(latitude, longitude float64) (float64, float64) {
 	return pointX - centerX + tinyMapWidth/2, pointY - centerY + tinyMapHeight/2
 }
 
+func projectTinySize(latitude, longitude float64, width, height int) (float64, float64) {
+	x, y := projectTiny(latitude, longitude)
+	return x * float64(width) / tinyMapWidth, y * float64(height) / tinyMapHeight
+}
+
 func worldPixel(latitude, longitude float64) (float64, float64) {
 	scale := 256 * math.Pow(2, tinyZoom)
 	x := (longitude + 180) / 360 * scale
@@ -92,13 +140,17 @@ func worldPixel(latitude, longitude float64) (float64, float64) {
 }
 
 var aircraftChevron = []float64{
-	8, 1,
-	14, 13,
-	8, 10,
-	2, 13,
+	8, 0,
+	16, 16,
+	8, 12,
+	0, 16,
 }
 
 func drawAircraftMarker(canvas *image.RGBA, centerX, centerY float64, heading *float64) {
+	drawAircraftMarkerSize(canvas, centerX, centerY, heading, tinyMapWidth, tinyMapHeight)
+}
+
+func drawAircraftMarkerSize(canvas *image.RGBA, centerX, centerY float64, heading *float64, width, height int) {
 	angle := 0.0
 	if heading != nil {
 		angle = *heading * math.Pi / 180
@@ -120,7 +172,7 @@ func drawAircraftMarker(canvas *image.RGBA, centerX, centerY float64, heading *f
 			int(math.Round((markerSize/2+ry)*supersample)),
 		))
 	}
-	fillPolygon(temp, points, color.RGBA{212, 240, 111, 255})
+	fillPolygon(temp, points, color.RGBA{255, 140, 0, 255})
 
 	left := int(math.Round(centerX)) - markerSize/2
 	top := int(math.Round(centerY)) - markerSize/2
