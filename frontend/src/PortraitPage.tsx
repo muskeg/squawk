@@ -1,24 +1,19 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 
-import { projectDisplayPosition, STATIC_MAP_CONFIG, type DisplayMode } from './displayMap'
+import { PORTRAIT_MAP_CONFIG, projectPortraitPosition } from './portraitMap'
 import { fetchJSON, hasPosition } from './format'
 import type { Aircraft } from './types'
 
-type DisplayPageProps = {
-  mode: DisplayMode
-}
-
-function StaticPixelMap({ mode, children }: DisplayPageProps & { children: ReactNode }) {
-  const config = STATIC_MAP_CONFIG[mode]
+function StaticPortraitMap({ children }: { children: ReactNode }) {
   return (
     <div
-      className={`static-map static-map-${mode}`}
-      style={{ width: config.width, height: config.height }}
+      className="static-map static-map-portrait"
+      style={{ width: PORTRAIT_MAP_CONFIG.width, height: PORTRAIT_MAP_CONFIG.height }}
     >
       <img
         className="pixel-map-image"
-        src={config.assetRoot}
+        src={PORTRAIT_MAP_CONFIG.assetRoot}
         alt=""
         draggable={false}
       />
@@ -27,7 +22,7 @@ function StaticPixelMap({ mode, children }: DisplayPageProps & { children: React
   )
 }
 
-export function DisplayPage({ mode }: DisplayPageProps) {
+export function PortraitPage() {
   const [aircraft, setAircraft] = useState<Aircraft[]>([])
 
   useEffect(() => {
@@ -62,27 +57,19 @@ export function DisplayPage({ mode }: DisplayPageProps) {
   }, [])
 
   const positioned = useMemo(() => aircraft.filter(hasPosition), [aircraft])
-  const config = STATIC_MAP_CONFIG[mode]
-  const project = (latitude: number, longitude: number) => {
-    return projectDisplayPosition(mode, latitude, longitude)
-  }
-  const markerMargin = mode === 'portrait' ? 24 : 20
 
   return (
-    <main className="display-shell" aria-label={mode === 'tiny' ? 'Montreal tiny aircraft display' : 'Portrait aircraft display'}>
-      <div className={`display-map display-map-${mode}`}>
-        <StaticPixelMap mode={mode}>
+    <main className="display-shell" aria-label="Portrait aircraft display">
+      <div className="display-map display-map-portrait">
+        <StaticPortraitMap>
           {positioned.map((item) => {
-            const [x, y] = project(item.latitude, item.longitude)
-            if (x < -markerMargin || x > config.width + markerMargin || y < -markerMargin || y > config.height + markerMargin) return null
+            const [x, y] = projectPortraitPosition(item.latitude, item.longitude)
+            if (x < -24 || x > PORTRAIT_MAP_CONFIG.width + 24 || y < -24 || y > PORTRAIT_MAP_CONFIG.height + 24) return null
             return (
               <span
                 key={item.hex}
                 className="pixel-aircraft-marker"
-                style={{
-                  left: x,
-                  top: y,
-                }}
+                style={{ left: x, top: y }}
                 aria-hidden="true"
               >
                 <svg
@@ -95,7 +82,7 @@ export function DisplayPage({ mode }: DisplayPageProps) {
               </span>
             )
           })}
-        </StaticPixelMap>
+        </StaticPortraitMap>
       </div>
     </main>
   )

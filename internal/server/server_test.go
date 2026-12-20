@@ -20,7 +20,7 @@ func TestTinyDisplayReturnsPNG(t *testing.T) {
 	}
 	defer st.Close()
 
-	handler := New(adsb.NewTracker(), st, Config{TinyMapPath: filepath.Join("..", "..", "frontend", "public", "pixel-maps", "montreal-tiny.png")})
+	handler := New(adsb.NewTracker(), st, Config{TinyPNGMapPath: filepath.Join("..", "..", "frontend", "public", "pixel-maps", "montreal-tiny.png")})
 	request := httptest.NewRequest(http.MethodGet, "/tiny", nil)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)

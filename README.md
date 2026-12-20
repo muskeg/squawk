@@ -29,6 +29,11 @@ Set `BEAST_HOST` and `BEAST_PORT` in `.env` to your receiver, then open <http://
 The `/display/tiny` and `/display/portrait` paths are also available. Their static maps use
 [OpenStreetMap data](https://www.openstreetmap.org/copyright), projected in Web Mercator.
 
+### Display implementation ownership
+
+- `/tiny` and `/display/tiny` are server-generated PNG responses in `internal/server/display.go`.
+- `/portrait` and `/display/portrait` are React views in `frontend/src/PortraitPage.tsx`.
+
 ## Settings
 
 Defaults live in [`.env.example`](.env.example). These are the settings most installations need:

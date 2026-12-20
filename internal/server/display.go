@@ -18,14 +18,14 @@ const (
 	tinyZoom      = 9.0
 )
 
-func (s *Server) tinyDisplay(w http.ResponseWriter, r *http.Request) {
+func (s *Server) tinyPNGDisplay(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 
 	canvas := image.NewRGBA(image.Rect(0, 0, tinyMapWidth, tinyMapHeight))
-	draw.Draw(canvas, canvas.Bounds(), s.loadTinyMap(), image.Point{}, draw.Src)
+	draw.Draw(canvas, canvas.Bounds(), s.loadTinyPNGMap(), image.Point{}, draw.Src)
 
 	aircraft := s.tracker.Snapshot()
 	for _, item := range aircraft {
@@ -47,9 +47,9 @@ func (s *Server) tinyDisplay(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) loadTinyMap() image.Image {
-	s.tinyMapOnce.Do(func() {
-		paths := []string{s.config.TinyMapPath}
+func (s *Server) loadTinyPNGMap() image.Image {
+	s.tinyPNGMapOnce.Do(func() {
+		paths := []string{s.config.TinyPNGMapPath}
 		paths = append(paths,
 			"/usr/share/nginx/html/pixel-maps/montreal-tiny.png",
 			"frontend/public/pixel-maps/montreal-tiny.png",
@@ -65,16 +65,16 @@ func (s *Server) loadTinyMap() image.Image {
 			loaded, _, err := image.Decode(file)
 			_ = file.Close()
 			if err == nil {
-				s.tinyMap = loaded
+				s.tinyPNGMap = loaded
 				return
 			}
 		}
-		s.tinyMap = image.NewUniform(color.RGBA{217, 223, 210, 255})
+		s.tinyPNGMap = image.NewUniform(color.RGBA{217, 223, 210, 255})
 	})
-	if s.tinyMap == nil {
+	if s.tinyPNGMap == nil {
 		return image.NewUniform(color.RGBA{217, 223, 210, 255})
 	}
-	return s.tinyMap
+	return s.tinyPNGMap
 }
 
 func projectTiny(latitude, longitude float64) (float64, float64) {

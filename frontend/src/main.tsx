@@ -2,18 +2,14 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import 'leaflet/dist/leaflet.css'
 import App from './App'
-import { DisplayPage } from './DisplayPage'
+import { PortraitPage } from './PortraitPage'
 import './styles.css'
 
 const pathname = window.location.pathname.replace(/\/+$/, '') || '/'
-const displayMode = pathname === '/tiny' || pathname === '/display/tiny'
-  ? 'tiny'
-  : pathname === '/portrait' || pathname === '/display/portrait'
-    ? 'portrait'
-    : undefined
+const isPortraitDisplay = pathname === '/portrait' || pathname === '/display/portrait'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {displayMode ? <DisplayPage mode={displayMode} /> : <App />}
+    {isPortraitDisplay ? <PortraitPage /> : <App />}
   </React.StrictMode>,
 )
